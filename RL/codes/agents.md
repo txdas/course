@@ -194,9 +194,9 @@ class BaseAgent(ABC):
   * `update`：在完整回合结束后，计算各时间步折扣回报 $G_t$ 并进行标准化处理 $\hat{G}_t = \frac{G_t - \mu_G}{\sigma_G + 10^{-8}}$，通过梯度下降最小化策略损失：
     
 
-    ```math
+    $`
     \mathcal{L}(\theta) = -\frac{1}{T}\sum_{t=0}^{T-1} \log \pi_\theta(a_t \mid s_t) \cdot \hat{G}_t
-    ```
+    `$
 
 * **过程展示与绘图要求**：
 
