@@ -173,7 +173,7 @@ class BaseAgent(ABC):
 
   * `select_action`：以概率 $\epsilon$ 随机探索，否则将状态转为 `torch.Tensor` 输入 `policy_net` 取 $\arg\max_a Q_\theta(s, a)$。
 
-  * `update`：从回放池随机采样一个 mini-batch `(s, a, r, next_s, done)`，计算 TD 目标 $y = r + \gamma (1 - \text{done}) \max_{a'} Q_{\theta^-}(\text{next\_s}, a')$，最小化 Smooth L1 Loss 或 MSE Loss 更新 `policy_net`，并按固定步数同步 `target_net`。
+  * `update`：从回放池随机采样一个 mini-batch `(s, a, r, next_s, done)`，计算 TD 目标 $`y = r + \gamma (1 - \text{done}) \max_{a'} Q_{\theta^-}(\text{next\_s}, a')`$，最小化 Smooth L1 Loss 或 MSE Loss 更新 `policy_net`，并按固定步数同步 `target_net`。
 
 * **过程展示与绘图要求**：
 
