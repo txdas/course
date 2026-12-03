@@ -247,9 +247,9 @@ class BaseAgent(ABC):
   * `update`：收集固定步数的 rollout 轨迹后，利用广义优势估计（GAE）计算优势 $\hat{A}_t$ 与目标价值 $V_t^{\text{targ}}$，随后对同一批数据进行 `K` 个 epoch 的 mini-batch 复用更新：
     
 
-    ```math
+    $`
     L^{\text{CLIP}}(\theta) = \hat{\mathbb{E}}_t \left[ \min\big(r_t(\theta)\hat{A}_t,\; \text{clip}(r_t(\theta), 1-\epsilon, 1+\epsilon)\hat{A}_t\big) \right], \quad r_t(\theta) = \frac{\pi_\theta(a_t \mid s_t)}{\pi_{\theta_{\text{old}}}(a_t \mid s_t)}
-    ```
+    `$
 
     
     同时结合 Critic 价值损失与熵正则完成反向传播。
