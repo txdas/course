@@ -149,9 +149,9 @@ class BaseAgent(ABC):
 
   * `update`：接收单步转移数据 `(s, a, r, next_s, next_a, done)`：
 
-    * **SARSA（同策略）**：$Q(s, a) \leftarrow Q(s, a) + \alpha \big[r + \gamma Q(\text{next\_s}, \text{next\_a}) - Q(s, a)\big]$
+    * **SARSA（同策略）**：$`Q(s, a) \leftarrow Q(s, a) + \alpha \big[r + \gamma Q(\text{next\_s}, \text{next\_a}) - Q(s, a)\big]`$
 
-    * **Q-Learning（异策略）**：$Q(s, a) \leftarrow Q(s, a) + \alpha \big[r + \gamma \max_{a'} Q(\text{next\_s}, a') - Q(s, a)\big]$
+    * **Q-Learning（异策略）**：$`Q(s, a) \leftarrow Q(s, a) + \alpha \big[r + \gamma \max_{a'} Q(\text{next\_s}, a') - Q(s, a)\big]`$
 
 * **过程展示与绘图要求**：
 
