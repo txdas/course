@@ -7,8 +7,10 @@ requires-python = ">=3.12"
 dependencies = [
     "datasets>=5.2.0",
     "gensim>=4.4.0",
+    "jieba>=0.42.1",
     "matplotlib>=3.11.2",
     "numpy>=2.5.5",
+    "opencc>=1.4.2",
     "pandas>=3.1.2",
     "peft>=0.22.0",
     "pytorch-crf>=0.7.2",
