@@ -1,0 +1,5 @@
+torch>=2.1
+gymnasium[box2d,mujoco]>=1.0
+numpy
+matplotlib
+tensorboard  # 可选

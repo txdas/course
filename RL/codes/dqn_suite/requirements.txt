@@ -1,0 +1,5 @@
+torch>=2.2
+numpy
+gymnasium>=1.0
+# CarRacing / BipedalWalker:  pip install "gymnasium[box2d]"  (macOS 需先 brew install swig)
+# Atari(Pong 等):          pip install "gymnasium[atari]" ale-py opencv-python

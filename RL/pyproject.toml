@@ -1,0 +1,26 @@
+[project]
+name = "codes"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "gymnasium[box2d,classic-control]>=1.4.0",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "pandas>=3.1.2",
+    "stable-baselines3>=2.9.2",
+    "swig>=4.5.1",
+    "tensorboard>=2.22.0",
+    "torch>=2.15.0",
+    "tqdm>=4.70.1",
+]
+
+[[tool.uv.index]]
+url = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple"
+default = true
+
+[dependency-groups]
+dev = [
+    "ipykernel>=7.4.0",
+]
