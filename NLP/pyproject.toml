@@ -14,6 +14,7 @@ dependencies = [
     "opencc>=1.4.2",
     "pandas>=3.1.2",
     "peft>=0.22.0",
+    "pillow>=13.0.0",
     "pytorch-crf>=0.7.2",
     "sacrebleu>=2.6.0",
     "scikit-learn>=1.9.1",
