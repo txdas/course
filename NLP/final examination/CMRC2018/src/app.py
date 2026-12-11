@@ -1,6 +1,7 @@
 import argparse
 import numpy as np
 import torch
+import config
 import gradio as gr
 from transformers import AutoModelForQuestionAnswering, AutoTokenizer
 

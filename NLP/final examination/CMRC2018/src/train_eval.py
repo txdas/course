@@ -4,6 +4,7 @@ import os
 import random
 import time
 from collections import defaultdict
+import config
 
 import numpy as np
 import torch
@@ -85,12 +86,12 @@ def evaluate(model, val_features, raw_val_examples, device, batch_size=32):
     if "token_type_ids" in val_features.column_names:
         eval_cols.append("token_type_ids")
 
-    eval_dataset = val_features.select_columns(eval_cols)
+    eval_dataset = val_features.select_columns(eval_cols).with_format("torch")
     loader = DataLoader(eval_dataset, batch_size=batch_size, shuffle=False)
 
     start_logits_list, end_logits_list = [], []
     for batch in loader:
-        inputs = {k: v.to(device) for k, v in batch.items()}
+        inputs = {k: v.to(device) for k, v in batch.items() if isinstance(v, torch.Tensor)}
         outputs = model(**inputs)
         start_logits_list.append(outputs.start_logits.cpu().numpy())
         end_logits_list.append(outputs.end_logits.cpu().numpy())
@@ -123,7 +124,7 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     # 加载 CMRC2018（若本地有 json 也可改为 load_dataset("json", data_files=...)）
-    dataset = load_dataset("cmrc2018")
+    dataset = load_dataset("hfl/cmrc2018")
     train_raw = dataset["train"]
     val_raw = dataset["validation"]
 
@@ -150,7 +151,8 @@ def main():
     if "token_type_ids" in train_features.column_names:
         train_cols.append("token_type_ids")
 
-    train_loader = DataLoader(train_features.select_columns(train_cols), batch_size=args.batch_size, shuffle=True)
+    train_dataset = train_features.select_columns(train_cols).with_format("torch")
+    train_loader = DataLoader(train_dataset, batch_size=args.batch_size, shuffle=True)
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     total_steps = len(train_loader) * args.epochs
@@ -169,7 +171,7 @@ def main():
         pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{args.epochs}")
         for batch in pbar:
             optimizer.zero_grad()
-            inputs = {k: v.to(device) for k, v in batch.items()}
+            inputs = {k: v.to(device) for k, v in batch.items() if isinstance(v, torch.Tensor)}
             outputs = model(**inputs)
             loss = outputs.loss
             loss.backward()

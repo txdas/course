@@ -73,12 +73,7 @@ pip install -r requirements.txt
 
 ```bash
 # 1. 微调 BERT 中文基座模型
-python src/train_eval.py \
-  --model_name bert-base-chinese \
-  --output_dir outputs/bert-base-chinese \
-  --epochs 3 \
-  --batch_size 32 \
-  --lr 3e-5
+python src/train_eval.py --local_data_dir ~/data/datasets/msra --model_name bert-base-chinese --output_dir outputs/bert-base-chinese --epochs 3 --batch_size 32 --lr 3e-5
 
 # 2. 启动 Gradio 交互演示界面
 python src/app.py --model_dir outputs/bert-base-chinese

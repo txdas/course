@@ -94,20 +94,10 @@ pip install -r requirements.txt
 
 ```bash
 # 微调 BERT 中文基座模型
-python src/train_eval.py \
-  --model_name bert-base-chinese \
-  --output_dir outputs/bert-base-chinese \
-  --epochs 2 \
-  --batch_size 16 \
-  --lr 3e-5
+python src/train_eval.py --model_name bert-base-chinese --output_dir outputs/bert-base-chinese --epochs 2 --batch_size 16 --lr 3e-5
 
 # 微调 DistilBERT 模型（对比实验）
-python src/train_eval.py \
-  --model_name distilbert-base-multilingual-cased \
-  --output_dir outputs/distilbert-mbert \
-  --epochs 2 \
-  --batch_size 16 \
-  --lr 3e-5
+python src/train_eval.py --model_name distilbert-base-multilingual-cased --output_dir outputs/distilbert-mbert --epochs 2 --batch_size 16 --lr 3e-5
 ```
 
 ### 2. 启动 Gradio 交互演示

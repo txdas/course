@@ -1,6 +1,7 @@
 import argparse
-import gradio as gr
 import torch
+import config
+import gradio as gr
 from transformers import AutoModelForTokenClassification, AutoTokenizer
 from labels import ID2LABEL
 from train_eval import extract_entities

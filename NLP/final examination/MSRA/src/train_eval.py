@@ -6,6 +6,8 @@ import time
 
 import numpy as np
 import torch
+from seqeval.metrics import classification_report, f1_score, precision_score, recall_score
+from seqeval.scheme import IOB2
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 from transformers import (
@@ -13,8 +15,6 @@ from transformers import (
     AutoTokenizer,
     get_linear_schedule_with_warmup,
 )
-from seqeval.metrics import classification_report, f1_score, precision_score, recall_score
-from seqeval.scheme import IOB2
 
 from data_loader import (
     decode_predictions_to_word_level,
@@ -70,13 +70,22 @@ def extract_entities(tokens: list[str], tags: list[str]) -> list[dict]:
 
 
 @torch.no_grad()
-def evaluate_entity_level(model, eval_features, raw_eval_examples, tokenizer, device, max_length=256, batch_size=32):
+def evaluate_entity_level(
+    model,
+    eval_features,
+    raw_eval_examples,
+    tokenizer,
+    device,
+    max_length=256,
+    batch_size=32,
+):
     model.eval()
     cols = ["input_ids", "attention_mask"]
     if "token_type_ids" in eval_features.column_names:
         cols.append("token_type_ids")
 
-    loader = DataLoader(eval_features.select_columns(cols), batch_size=batch_size, shuffle=False)
+    eval_tensor_ds = eval_features.select_columns(cols).with_format("torch")
+    loader = DataLoader(eval_tensor_ds, batch_size=batch_size, shuffle=False)
     all_pred_ids = []
 
     for batch in loader:
@@ -107,7 +116,7 @@ def evaluate_entity_level(model, eval_features, raw_eval_examples, tokenizer, de
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model_name", type=str, default="bert-base-chinese")
-    parser.add_argument("--local_data_dir", type=str, default=None)
+    parser.add_argument("--local_data_dir", type=str, default=None, help="本地 BIO 数据目录（包含 train.txt / test.txt）")
     parser.add_argument("--output_dir", type=str, default="outputs/bert-base-chinese")
     parser.add_argument("--epochs", type=int, default=3)
     parser.add_argument("--batch_size", type=int, default=32)
@@ -121,12 +130,15 @@ def main():
     set_seed(args.seed)
     os.makedirs(args.output_dir, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"[Info] Using device: {device} | Model: {args.model_name} | Seed: {args.seed}")
 
+    # [修改点 1] 透传 local_data_dir，兼容本地 BIO 文件、Parquet 与网络回退下载
     train_raw, eval_raw = load_msra_dataset(
         local_dir=args.local_data_dir,
         max_train_samples=args.max_train_samples,
         max_eval_samples=args.max_eval_samples,
     )
+    print(f"[Info] Loaded samples -> train: {len(train_raw)}, eval: {len(eval_raw)}")
 
     tokenizer = AutoTokenizer.from_pretrained(args.model_name, use_fast=True)
     model = AutoModelForTokenClassification.from_pretrained(
@@ -151,7 +163,12 @@ def main():
     if "token_type_ids" in train_features.column_names:
         train_cols.append("token_type_ids")
 
-    train_loader = DataLoader(train_features.select_columns(train_cols), batch_size=args.batch_size, shuffle=True)
+    train_tensor_ds = train_features.select_columns(train_cols).with_format("torch")
+    train_loader = DataLoader(
+        train_tensor_ds,
+        batch_size=args.batch_size,
+        shuffle=True,
+    )
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     total_steps = len(train_loader) * args.epochs
@@ -185,8 +202,13 @@ def main():
 
         avg_loss = running_loss / max(len(train_loader), 1)
         eval_res = evaluate_entity_level(
-            model, eval_features, eval_raw, tokenizer, device,
-            max_length=args.max_length, batch_size=args.batch_size * 2,
+            model,
+            eval_features,
+            eval_raw,
+            tokenizer,
+            device,
+            max_length=args.max_length,
+            batch_size=args.batch_size * 2,
         )
 
         epoch_record = {
@@ -210,12 +232,13 @@ def main():
 
     elapsed_sec = round(time.time() - start_time, 2)
 
-    # 保存 seqeval 详细分类报告与错误样例
     with open(os.path.join(args.output_dir, "seqeval_report.txt"), "w", encoding="utf-8") as f:
         f.write(best_eval_pack["report"])
 
+    # [修改点 2] 稳健遍历 eval_raw["tokens"] 导出错误样例
     error_samples = []
-    for i, tokens in enumerate(eval_raw["tokens"]):
+    eval_tokens_list = eval_raw["tokens"]
+    for i, tokens in enumerate(eval_tokens_list):
         g_tags = best_eval_pack["true_seqs"][i]
         p_tags = best_eval_pack["pred_seqs"][i]
         if g_tags != p_tags:
@@ -230,6 +253,7 @@ def main():
 
     summary = {
         "model_name": args.model_name,
+        "local_data_dir": args.local_data_dir,
         "epochs": args.epochs,
         "batch_size": args.batch_size,
         "lr": args.lr,
