@@ -164,7 +164,12 @@ def tokenize_and_align_labels(examples, tokenizer: PreTrainedTokenizerFast, max_
     return tokenized_inputs
 
 
-def decode_predictions_to_word_level(predictions: list[list[int]], raw_examples, tokenizer: PreTrainedTokenizerFast, max_length: int = 256):
+def decode_predictions_to_word_level(
+    predictions: list[list[int]],
+    raw_examples,
+    tokenizer: PreTrainedTokenizerFast,
+    max_length: int = 256,
+):
     """
     将模型预测的 token 级 label_id 序列还原为与原始 tokens 等长的 BIO 标签序列，
     供 seqeval 计算严格实体级 P / R / F1。
@@ -172,28 +177,34 @@ def decode_predictions_to_word_level(predictions: list[list[int]], raw_examples,
     true_label_seqs = []
     pred_label_seqs = []
 
-    tokenized = tokenizer(
-        raw_examples["tokens"],
-        truncation=True,
-        max_length=max_length,
-        is_split_into_words=True,
-        padding="max_length",
-    )
+    raw_tokens_batch = [
+        [str(tok) for tok in seq] if seq else ["[UNK]"]
+        for seq in raw_examples["tokens"]
+    ]
+    raw_tags_batch = raw_examples["ner_tags"]
 
-    for idx in range(len(raw_examples["tokens"])):
-        raw_tokens = raw_examples["tokens"][idx]
+    for idx in range(len(raw_tokens_batch)):
+        raw_tokens = raw_tokens_batch[idx]
         raw_tags = [
             t if isinstance(t, str) else ID2LABEL[int(t)]
-            for t in raw_examples["ner_tags"][idx]
+            for t in raw_tags_batch[idx]
         ]
-        word_ids = tokenized.word_ids(batch_index=idx)
+
+        # 逐条编码并获取 word_ids，规避整批传入时的异常元素干扰
+        encoded = tokenizer(
+            raw_tokens,
+            truncation=True,
+            max_length=max_length,
+            is_split_into_words=True,
+            padding="max_length",
+        )
+        word_ids = encoded.word_ids(batch_index=0)
         pred_ids = predictions[idx]
 
         aligned_preds_by_word = {}
         for token_idx, word_idx in enumerate(word_ids):
-            if word_idx is None or word_idx >= len(raw_tokens):
+            if word_idx is None or word_idx >= len(raw_tokens) or token_idx >= len(pred_ids):
                 continue
-            # 仅取每个原始 token/字对应的首个子词预测作为该词/字的标签
             if word_idx not in aligned_preds_by_word:
                 aligned_preds_by_word[word_idx] = ID2LABEL[int(pred_ids[token_idx])]
 

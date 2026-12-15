@@ -121,7 +121,7 @@ def main():
 
     set_seed(args.seed)
     os.makedirs(args.output_dir, exist_ok=True)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
 
     # 加载 CMRC2018（若本地有 json 也可改为 load_dataset("json", data_files=...)）
     dataset = load_dataset("hfl/cmrc2018")

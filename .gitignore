@@ -18,3 +18,5 @@ outputs
 reports
 data
 runs
+anaconda_projects
+checkpoints

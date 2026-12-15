@@ -34,6 +34,7 @@ msra_ner_project/
 │   ├── labels.py         # MSRA BIO 标签表与 B->I 标签转换工具
 │   ├── data_loader.py    # 数据加载（支持 HF Hub 或本地 BIO 文本）与 word_ids 对齐
 │   ├── train_eval.py     # BERT / DistilBERT 微调、seqeval 实体级评估与错误样例导出
+│   └── app.py            # Gradio 交互式中文 NER 前端
 └── outputs/              # 保存模型权重、评估报告、指标 JSON 与错误样例
 ```
 
@@ -72,12 +73,21 @@ pip install -r requirements.txt
 
 ```bash
 # 1. 微调 BERT 中文基座模型
+python src/train_eval.py --local_data_dir ~/data/datasets/msra --model_name bert-base-chinese --output_dir outputs/bert-base-chinese --epochs 3 --batch_size 32 --lr 3e-5
+
 python src/train_eval.py \
   --model_name bert-base-chinese \
-  --output_dir outputs/bert-base-chinese \
-  --epochs 3 \
+  --local_data_dir ~/data/datasets/msra \
+  --output_dir outputs/bert-chinese-lora \
+  --use_lora \
+  --lora_r 8 \
+  --lora_alpha 16 \
+  --lora_dropout 0.1 \
+  --merge_lora \
+  --epochs 1 \
   --batch_size 32 \
-  --lr 3e-5
-
+  --lr 1e-4
+  
 # 2. 启动 Gradio 交互演示界面
+python src/app.py --model_dir outputs/bert-chinese-lora
 ```
