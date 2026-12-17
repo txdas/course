@@ -19,3 +19,4 @@ reports
 data
 runs
 models
+tensorboard_logs
