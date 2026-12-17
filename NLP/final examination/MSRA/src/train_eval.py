@@ -6,6 +6,7 @@ import time
 
 import numpy as np
 import torch
+from peft import LoraConfig, TaskType, get_peft_model
 from seqeval.metrics import classification_report, f1_score, precision_score, recall_score
 from seqeval.scheme import IOB2
 from torch.utils.data import DataLoader
@@ -29,6 +30,27 @@ def set_seed(seed: int = 42):
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
+
+
+def infer_lora_target_modules(model: torch.nn.Module, explicit_modules: str | None) -> list[str]:
+    """推断模型中适合注入 LoRA 的注意力线性层名称。"""
+    if explicit_modules:
+        return [m.strip() for m in explicit_modules.split(",") if m.strip()]
+
+    linear_leaf_names = {
+        name.split(".")[-1]
+        for name, module in model.named_modules()
+        if isinstance(module, torch.nn.Linear)
+    }
+    # BERT 系列常见命名
+    if {"query", "value"}.issubset(linear_leaf_names):
+        return ["query", "value"]
+    # DistilBERT 系列常见命名
+    if {"q_lin", "v_lin"}.issubset(linear_leaf_names):
+        return ["q_lin", "v_lin"]
+    # 回退：取所有非分类头的线性层名称
+    candidates = sorted(n for n in linear_leaf_names if n != "classifier")
+    return candidates or ["query", "value"]
 
 
 def extract_entities(tokens: list[str], tags: list[str]) -> list[dict]:
@@ -84,8 +106,7 @@ def evaluate_entity_level(
     if "token_type_ids" in eval_features.column_names:
         cols.append("token_type_ids")
 
-    eval_tensor_ds = eval_features.select_columns(cols).with_format("torch")
-    loader = DataLoader(eval_tensor_ds, batch_size=batch_size, shuffle=False)
+    loader = DataLoader(eval_features.select_columns(cols).with_format("torch"), batch_size=batch_size, shuffle=False)
     all_pred_ids = []
 
     for batch in loader:
@@ -113,26 +134,57 @@ def evaluate_entity_level(
     }
 
 
+def save_model_artifact(model, tokenizer, output_dir: str, use_lora: bool, merge_lora: bool):
+    """保存模型权重；若启用 LoRA 且 merge_lora=True，则合并权重后保存完整模型目录。"""
+    if use_lora:
+        adapter_dir = os.path.join(output_dir, "lora_adapter")
+        model.save_pretrained(adapter_dir)
+        tokenizer.save_pretrained(output_dir)
+        if merge_lora:
+            merged_model = model.merge_and_unload()
+            merged_model.save_pretrained(output_dir)
+    else:
+        model.save_pretrained(output_dir)
+        tokenizer.save_pretrained(output_dir)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model_name", type=str, default="bert-base-chinese")
     parser.add_argument("--local_data_dir", type=str, default=None, help="本地 BIO 数据目录（包含 train.txt / test.txt）")
     parser.add_argument("--output_dir", type=str, default="outputs/bert-base-chinese")
-    parser.add_argument("--epochs", type=int, default=3)
+    parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--batch_size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=3e-5)
     parser.add_argument("--max_length", type=int, default=256)
     parser.add_argument("--max_train_samples", type=int, default=None)
     parser.add_argument("--max_eval_samples", type=int, default=None)
     parser.add_argument("--seed", type=int, default=42)
+
+    # LoRA 相关配置参数
+    parser.add_argument("--use_lora", action="store_true", help="启用 LoRA 参数高效微调")
+    parser.add_argument("--lora_r", type=int, default=8, help="LoRA 秩 r")
+    parser.add_argument("--lora_alpha", type=int, default=16, help="LoRA 缩放因子 alpha")
+    parser.add_argument("--lora_dropout", type=float, default=0.1, help="LoRA Dropout 比例")
+    parser.add_argument(
+        "--lora_target_modules",
+        type=str,
+        default=None,
+        help="逗号分隔的目标线性层名称，如 query,value 或 q_lin,v_lin；不填则自动推断",
+    )
+    parser.add_argument(
+        "--merge_lora",
+        default=True,
+        action="store_true",
+        help="保存最优模型时将 LoRA 权重合并到基座权重中，便于 app.py 直接加载",
+    )
     args = parser.parse_args()
 
     set_seed(args.seed)
     os.makedirs(args.output_dir, exist_ok=True)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"[Info] Using device: {device} | Model: {args.model_name} | Seed: {args.seed}")
+    device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
+    print(f"[Info] Using device: {device} | Model: {args.model_name} | LoRA: {args.use_lora} | Seed: {args.seed}")
 
-    # [修改点 1] 透传 local_data_dir，兼容本地 BIO 文件、Parquet 与网络回退下载
     train_raw, eval_raw = load_msra_dataset(
         local_dir=args.local_data_dir,
         max_train_samples=args.max_train_samples,
@@ -146,7 +198,36 @@ def main():
         num_labels=len(LABEL_LIST),
         id2label=ID2LABEL,
         label2id=LABEL2ID,
-    ).to(device)
+    )
+
+    trainable_info = {"mode": "full_finetuning"}
+    if args.use_lora:
+        target_modules = infer_lora_target_modules(model, args.lora_target_modules)
+        lora_config = LoraConfig(
+            task_type=TaskType.TOKEN_CLS,
+            r=args.lora_r,
+            lora_alpha=args.lora_alpha,
+            lora_dropout=args.lora_dropout,
+            target_modules=target_modules,
+            # 对 NER 分类头保持可训练，提高序列标注适配效果
+            modules_to_save=["classifier"],
+        )
+        model = get_peft_model(model, lora_config)
+        model.print_trainable_parameters()
+        total_params = sum(p.numel() for p in model.parameters())
+        trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+        trainable_info = {
+            "mode": "lora",
+            "lora_r": args.lora_r,
+            "lora_alpha": args.lora_alpha,
+            "lora_dropout": args.lora_dropout,
+            "target_modules": target_modules,
+            "trainable_params": trainable_params,
+            "total_params": total_params,
+            "trainable_ratio_pct": round(trainable_params / max(total_params, 1) * 100, 4),
+        }
+
+    model = model.to(device)
 
     train_features = train_raw.map(
         lambda x: tokenize_and_align_labels(x, tokenizer, args.max_length),
@@ -227,15 +308,13 @@ def main():
         if eval_res["f1"] > best_f1:
             best_f1 = eval_res["f1"]
             best_eval_pack = eval_res
-            model.save_pretrained(args.output_dir)
-            tokenizer.save_pretrained(args.output_dir)
+            save_model_artifact(model, tokenizer, args.output_dir, args.use_lora, args.merge_lora)
 
     elapsed_sec = round(time.time() - start_time, 2)
 
     with open(os.path.join(args.output_dir, "seqeval_report.txt"), "w", encoding="utf-8") as f:
         f.write(best_eval_pack["report"])
 
-    # [修改点 2] 稳健遍历 eval_raw["tokens"] 导出错误样例
     error_samples = []
     eval_tokens_list = eval_raw["tokens"]
     for i, tokens in enumerate(eval_tokens_list):
@@ -254,6 +333,7 @@ def main():
     summary = {
         "model_name": args.model_name,
         "local_data_dir": args.local_data_dir,
+        "fine_tuning_config": trainable_info,
         "epochs": args.epochs,
         "batch_size": args.batch_size,
         "lr": args.lr,

@@ -60,6 +60,7 @@ cmrc2018_qa/
 │   ├── metrics.py            # CMRC2018 中文字符级 EM / F1 评估实现
 │   ├── preprocess.py         # 长篇章滑动窗口切分与字符-Token 标签对齐
 │   ├── train_eval.py         # BERT / DistilBERT 微调、后处理解码与验证集评估
+│   └── app.py                # 基于 Gradio 的交互式问答前端
 └── outputs/                  # 存放微调模型权重、评估指标日志及错误样例
 ```
 
@@ -93,22 +94,16 @@ pip install -r requirements.txt
 
 ```bash
 # 微调 BERT 中文基座模型
-python src/train_eval.py \
-  --model_name bert-base-chinese \
-  --output_dir outputs/bert-base-chinese \
-  --epochs 2 \
-  --batch_size 16 \
-  --lr 3e-5
+python src/train_eval.py --model_name bert-base-chinese --output_dir outputs/bert-base-chinese --epochs 2 --batch_size 16 --lr 3e-5
 
 # 微调 DistilBERT 模型（对比实验）
-python src/train_eval.py \
-  --model_name distilbert-base-multilingual-cased \
-  --output_dir outputs/distilbert-mbert \
-  --epochs 2 \
-  --batch_size 16 \
-  --lr 3e-5
+python src/train_eval.py --model_name distilbert-base-multilingual-cased --output_dir outputs/distilbert-mbert --epochs 2 --batch_size 16 --lr 3e-5
 ```
 
 ### 2. 启动 Gradio 交互演示
 
 加载微调完成的模型权重启动本地 Web 交互界面：
+
+```bash
+python src/app.py --model_dir outputs/bert-base-chinese
+```
