@@ -18,5 +18,7 @@ outputs
 reports
 data
 runs
+models
+tensorboard_logs
 anaconda_projects
 checkpoints
