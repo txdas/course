@@ -1,0 +1,264 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import logging
+import traceback
+from pathlib import Path
+from typing import Any
+
+from llm_client import CachedLLMClient
+from loaders import load_locomo, split_dev_test
+from metrics import save_records, summarize_records, token_f1
+from schemas import EvalRecord
+from stores import BaseMemoryStore, NaiveRAGStore, StructuredMemoryStore, estimate_context_tokens
+
+try:
+    from tqdm import tqdm
+except ImportError:  # 未安装 tqdm 时自动退化为无操作迭代器
+    tqdm = None  # type: ignore[assignment]
+
+logger = logging.getLogger("locomo_exp")
+logger.setLevel(logging.INFO)
+
+if not logger.handlers:
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
+    )
+    logger.addHandler(handler)
+
+# 若已有 root handler，避免同一条 INFO 被打印两遍
+logger.propagate = False
+
+SYSTEM_PROMPT = (
+    "你是严谨的多会话问答助手。仅依据提供的记忆证据作答；"
+    "若证据不足或存在矛盾，明确说明不确定或无法确认，不要编造。"
+)
+
+
+def configure_logging(log_path: Path | None = None) -> None:
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    if log_path is not None:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        handlers.append(logging.FileHandler(log_path, encoding="utf-8"))
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+        datefmt="%H:%M:%S",
+        handlers=handlers,
+        force=True,
+    )
+
+
+def load_existing_records(records_path: Path) -> tuple[list[EvalRecord], set[tuple[str, str]]]:
+    """读取已有 records JSONL，返回记录列表与已完成 (method, qid) 集合。"""
+    records: list[EvalRecord] = []
+    done_keys: set[tuple[str, str]] = set()
+    if not records_path.exists():
+        return records, done_keys
+
+    valid_fields = {f for f in EvalRecord.__dataclass_fields__}
+    with records_path.open("r", encoding="utf-8") as f:
+        for line_no, line in enumerate(f, start=1):
+            raw = line.strip()
+            if not raw:
+                continue
+            try:
+                data = json.loads(raw)
+                filtered = {k: v for k, v in data.items() if k in valid_fields}
+                rec = EvalRecord(**filtered)
+                records.append(rec)
+                done_keys.add((rec.method, rec.qid))
+            except Exception as exc:
+                logger.warning("跳过损坏的历史记录 %s:%d (%s)", records_path, line_no, exc)
+    return records, done_keys
+
+
+def append_jsonl(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        f.flush()
+
+
+def answer_question(
+    llm: CachedLLMClient,
+    store: BaseMemoryStore,
+    method: str,
+    qa,
+    top_k: int = 5,
+    max_context_tokens: int = 3000,
+) -> EvalRecord:
+    contexts = store.retrieve(qa.question, top_k=top_k)
+    kept: list[str] = []
+    used = 0
+    for c in contexts:
+        c_tok = estimate_context_tokens([c])
+        if kept and used + c_tok > max_context_tokens:
+            break
+        kept.append(c)
+        used += c_tok
+
+    user_prompt = "记忆证据：\n" + "\n---\n".join(kept) + f"\n\n问题：{qa.question}\n请给出简洁准确的回答："
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": user_prompt},
+    ]
+    resp = llm.chat(messages)
+    pred = resp["content"].strip()
+    f1 = token_f1(pred, qa.answer)
+
+    return EvalRecord(
+        qid=qa.qid,
+        conv_id=qa.conv_id,
+        category=qa.category,
+        method=method,
+        question=qa.question,
+        gold_answer=qa.answer,
+        pred_answer=pred,
+        f1=f1,
+        prompt_tokens=resp["prompt_tokens"],
+        completion_tokens=resp["completion_tokens"],
+        total_tokens=resp["total_tokens"],
+        retrieved_tokens=used,
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data", required=True, help="LoCoMo JSON 路径")
+    parser.add_argument("--split", default="dev", choices=["dev", "test", "all"])
+    parser.add_argument("--dev-size", type=int, default=2)
+    parser.add_argument("--model", default="gpt-4o-mini")
+    parser.add_argument("--top-k", type=int, default=5)
+    parser.add_argument("--max-context-tokens", type=int, default=3000)
+    parser.add_argument("--cache-dir", default="cache")
+    parser.add_argument("--out-dir", default="outputs")
+    parser.add_argument("--log-every", type=int, default=25, help="每 N 条打印一次进度日志")
+    parser.add_argument("--no-resume", action="store_true", help="忽略已有记录并重新生成 records JSONL")
+    parser.add_argument("--dry-run", action="store_true", help="只验证加载与建库缓存，不请求 LLM")
+    args = parser.parse_args()
+
+    out_dir = Path(args.out_dir)
+    records_path = out_dir / f"records_{args.split}.jsonl"
+    errors_path = out_dir / f"errors_{args.split}.jsonl"
+    log_path = out_dir / f"run_{args.split}.log"
+    configure_logging(log_path)
+
+    conversations, qas = load_locomo(args.data)
+    conv_ids = sorted(conversations.keys())
+    dev_qas, test_qas = split_dev_test(conv_ids, qas, dev_size=args.dev_size)
+    target_qas = dev_qas if args.split == "dev" else test_qas if args.split == "test" else qas
+
+    llm = CachedLLMClient(model=args.model, cache_dir=Path(args.cache_dir) / "llm", temperature=0.0)
+    stores: dict[str, BaseMemoryStore] = {
+        "naive_rag": NaiveRAGStore(Path(args.cache_dir) / "stores", chunk_size=4),
+        "structured_mem": StructuredMemoryStore(Path(args.cache_dir) / "stores", llm=llm),
+    }
+
+    target_convs = sorted({q.conv_id for q in target_qas})
+    for name, store in stores.items():
+        for cid in target_convs:
+            store.build_or_load(cid, conversations[cid])
+
+    if args.dry_run:
+        logger.info(
+            "Dry-run 完成: %d convs, %d QAs total; split=%s (%d QAs).",
+            len(conversations),
+            len(qas),
+            args.split,
+            len(target_qas),
+        )
+        return
+
+    if args.no_resume:
+        for p in (records_path, errors_path):
+            if p.exists():
+                p.unlink()
+        all_records: list[EvalRecord] = []
+        done_keys: set[tuple[str, str]] = set()
+    else:
+        all_records, done_keys = load_existing_records(records_path)
+        if done_keys:
+            logger.info("断点续跑已加载 %d 条历史记录，将跳过已完成任务。", len(done_keys))
+
+    tasks = [(method, store, qa) for method, store in stores.items() for qa in target_qas]
+    total_tasks = len(tasks)
+    skipped = 0
+    succeeded = 0
+    failed = 0
+
+    iterator = (
+        tqdm(tasks, desc=f"eval[{args.split}]", unit="qa")
+        if tqdm is not None
+        else tasks
+    )
+
+    for idx, (method, store, qa) in enumerate(iterator, start=1):
+        key = (method, qa.qid)
+        if key in done_keys:
+            skipped += 1
+            continue
+
+        try:
+            rec = answer_question(
+                llm=llm,
+                store=store,
+                method=method,
+                qa=qa,
+                top_k=args.top_k,
+                max_context_tokens=args.max_context_tokens,
+            )
+            all_records.append(rec)
+            done_keys.add(key)
+            append_jsonl(records_path, rec.__dict__)
+            succeeded += 1
+        except Exception as exc:
+            failed += 1
+            err_payload = {
+                "method": method,
+                "qid": qa.qid,
+                "conv_id": qa.conv_id,
+                "category": qa.category,
+                "error_type": type(exc).__name__,
+                "error": str(exc),
+                "traceback": traceback.format_exc(limit=5),
+            }
+            append_jsonl(errors_path, err_payload)
+            logger.error("跳过失败样本 [%s | %s]: %s: %s", method, qa.qid, type(exc).__name__, exc)
+
+        if args.log_every > 0 and (idx % args.log_every == 0 or idx == total_tasks):
+            avg_f1 = (sum(r.f1 for r in all_records) / len(all_records)) if all_records else 0.0
+            logger.info(
+                "进度 %d/%d | 新增成功=%d 跳过=%d 失败=%d | 累计记录=%d 均值F1=%.4f",
+                idx,
+                total_tasks,
+                succeeded,
+                skipped,
+                failed,
+                len(all_records),
+                avg_f1,
+            )
+
+    # 若之前有历史记录且本次未新增，仍确保输出文件存在；并刷新汇总报表
+    if not records_path.exists():
+        save_records(all_records, records_path)
+
+    summary = summarize_records(all_records) if all_records else {}
+    summary_path = out_dir / f"summary_{args.split}.json"
+    summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    logger.info(
+        "评测结束: 累计成功=%d, 本次跳过=%d, 本次失败=%d, 汇总已写入 %s",
+        len(all_records),
+        skipped,
+        failed,
+        summary_path,
+    )
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
