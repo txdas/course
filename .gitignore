@@ -20,6 +20,7 @@ reports
 data
 runs
 models
+results
 tensorboard_logs
 anaconda_projects
 checkpoints
