@@ -6,8 +6,9 @@ import math
 import re
 from abc import ABC, abstractmethod
 from pathlib import Path
+from collections import Counter
 
-from llm_client import CachedLLMClient, count_tokens_approx
+from llm_client import LLMClient, count_tokens_approx
 from schemas import FactCard, Turn
 
 
@@ -51,7 +52,7 @@ class NaiveRAGStore(BaseMemoryStore):
     """轻量词袋 TF-IDF 占位实现；替换 _embed 即可接入真实 Embedding 模型。"""
 
     def __init__(self, cache_root: str | Path, chunk_size: int = 4) -> None:
-        super().__init__(cache_root, config_tag=f"naive_rag_c{chunk_size}")
+        super().__init__(cache_root, config_tag=f"naive_rag_c{chunk_size}_v2")
         self.chunk_size = chunk_size
         self.chunks: list[dict] = []
 
@@ -60,9 +61,11 @@ class NaiveRAGStore(BaseMemoryStore):
         for i in range(0, len(turns), self.chunk_size):
             batch = turns[i : i + self.chunk_size]
             ts = batch[0].timestamp if batch else ""
-            lines = [f"[{t.session_id} | {t.timestamp}] {t.speaker}: {t.text}" for t in batch]
+            lines = [f"[{t.dia_id} | {t.session_id} | {t.timestamp}] {t.speaker}: {t.text}" for t in batch]
             text = "\n".join(lines)
             self.chunks.append({"chunk_id": f"{conv_id}_{i}", "timestamp": ts, "text": text})
+
+
 
     def _dump_state(self) -> dict:
         return {"chunk_size": self.chunk_size, "chunks": self.chunks}
@@ -71,22 +74,28 @@ class NaiveRAGStore(BaseMemoryStore):
         self.chunk_size = state["chunk_size"]
         self.chunks = state["chunks"]
 
-    def retrieve(self, query: str, top_k: int = 5) -> list[str]:
-        q_tokens = set(_tokenize(query))
-        if not q_tokens:
-            return [c["text"] for c in self.chunks[:top_k]]
+    def _build_bm25(self) -> None:
+        self._tf = [Counter(_tokenize(c["text"])) for c in self.chunks]
+        self._len = [sum(tf.values()) for tf in self._tf]
+        self._avgdl = sum(self._len) / max(1, len(self._len))
+        df = Counter(t for tf in self._tf for t in tf)
+        n = len(self._tf)
+        self._idf = {t: math.log(1 + (n - d + 0.5) / (d + 0.5)) for t, d in df.items()}
 
-        scored: list[tuple[float, str]] = []
-        for c in self.chunks:
-            d_tokens = _tokenize(c["text"])
-            if not d_tokens:
-                continue
-            overlap = sum(1 for tok in d_tokens if tok in q_tokens)
-            score = overlap / math.sqrt(len(d_tokens) + 1.0)
-            scored.append((score, c["text"]))
+    def retrieve(self, query: str, top_k: int = 5, k1: float = 1.5, b: float = 0.75) -> list[str]:
+        if getattr(self, "_built_for", None) is not self.chunks:   # 切换对话后重建
+            self._build_bm25()
+            self._built_for = self.chunks
+        q = set(_tokenize(query))
+        scored = []
+        for i, tf in enumerate(self._tf):
+            s = sum(self._idf[t] * tf[t] * (k1 + 1)
+                    / (tf[t] + k1 * (1 - b + b * self._len[i] / self._avgdl))
+                    for t in q if t in tf)
+            scored.append((s, i))
+        top = [i for s, i in sorted(scored, reverse=True)[:top_k] if s > 0]
+        return [self.chunks[i]["text"] for i in sorted(top)]       # 按时间顺序，利于时序题
 
-        scored.sort(key=lambda x: x[0], reverse=True)
-        return [text for _, text in scored[:top_k]]
 
 
 class StructuredMemoryStore(BaseMemoryStore):
@@ -95,11 +104,11 @@ class StructuredMemoryStore(BaseMemoryStore):
     Day 3 可在此接入 LLM 抽取与 (subject, attribute) 时序覆盖/冲突标记。
     """
 
-    def __init__(self, cache_root: str | Path, llm: CachedLLMClient | None = None) -> None:
-        super().__init__(cache_root, config_tag="structured_mem_v1")
+    def __init__(self, cache_root: str | Path, llm: LLMClient | None = None) -> None:
+        super().__init__(cache_root, config_tag="structured_mem_v2")
         self.llm = llm
         self.facts: list[FactCard] = []
-        self.fallback_rag = NaiveRAGStore(cache_root=Path(cache_root) / "raw_fallback", chunk_size=4)
+        self.fallback_rag = NaiveRAGStore(cache_root=Path(cache_root) / "raw_fallback", chunk_size=6)
 
     def _ingest(self, conv_id: str, turns: list[Turn]) -> None:
         self.fallback_rag._ingest(conv_id, turns)
@@ -114,7 +123,7 @@ class StructuredMemoryStore(BaseMemoryStore):
                         attribute="statement",
                         value=t.text,
                         timestamp=t.timestamp,
-                        evidence_turn=f"{t.session_id}#{t.turn_idx}",
+                        evidence_turn=t.dia_id or f"{t.session_id}#{t.turn_idx}",
                         status="active",
                     )
                 )

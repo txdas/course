@@ -12,6 +12,7 @@ class Turn:
     speaker: str
     text: str
     timestamp: str = ""
+    dia_id: str = ""            # 新增：如 "D1:3"，与 qa.evidence 对应
 
 
 @dataclass
@@ -50,3 +51,5 @@ class EvalRecord:
     total_tokens: int
     retrieved_tokens: int
     extra: dict[str, Any] = field(default_factory=dict)
+    evidence_recall: float = -1.0   # 新增：-1 表示无法计算（如无证据标注）
+    done_reason: str = ""           # 新增：stop / length，用来发现被截断的回答

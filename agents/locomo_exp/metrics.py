@@ -1,17 +1,56 @@
-from __future__ import annotations
-
+import string
+from collections import Counter, defaultdict
 import json
 import re
-from collections import defaultdict
 from pathlib import Path
-
 from schemas import EvalRecord
+
 
 
 def _normalize_text(s: str) -> str:
     s = s.lower()
     s = re.sub(r"[^a-z0-9\u4e00-\u9fff\s]", " ", s)
     return " ".join(s.split())
+
+try:
+    from nltk.stem import PorterStemmer
+    _stem = PorterStemmer().stem
+except ImportError:                     # 没装 nltk 则不做词干化，分数会略低于官方
+    def _stem(w: str) -> str:
+        return w
+
+REFUSALS = ("no information available", "not mentioned")
+
+def is_refusal(pred: str) -> bool:
+    return any(k in pred.lower() for k in REFUSALS)
+
+def _tokens(s: str) -> list[str]:
+    s = s.lower().replace(",", "")
+    s = "".join(ch for ch in s if ch not in string.punctuation)
+    s = re.sub(r"\b(a|an|the|and)\b", " ", s)
+    return [_stem(w) for w in s.split()]
+
+def _f1(pred: str, gold: str) -> float:
+    p, g = _tokens(pred), _tokens(gold)
+    same = sum((Counter(p) & Counter(g)).values())
+    if same == 0:
+        return 0.0
+    prec, rec = same / len(p), same / len(g)
+    return 2 * prec * rec / (prec + rec)
+
+def score_answer(pred: str, gold: str, category: str) -> float:
+    if category == "adversarial":
+        return float(is_refusal(pred))
+    if category == "open_domain":
+        gold = gold.split(";")[0].strip()
+    if category == "multi_hop":
+        preds = [x.strip() for x in pred.split(",")]
+        golds = [x.strip() for x in gold.split(",")]
+        return sum(max(_f1(p, g) for p in preds) for g in golds) / len(golds)
+    return _f1(pred, gold)
+
+def _mean(xs: list[float]) -> float:
+    return round(sum(xs) / len(xs), 4) if xs else 0.0
 
 
 def token_f1(pred: str, gold: str) -> float:
@@ -43,32 +82,33 @@ def save_records(records: list[EvalRecord], out_path: str | Path) -> None:
         for r in records:
             f.write(json.dumps(r.__dict__, ensure_ascii=False) + "\n")
 
-
 def summarize_records(records: list[EvalRecord]) -> dict:
-    by_method_cat: dict[tuple[str, str], list[EvalRecord]] = defaultdict(list)
-    by_method_all: dict[str, list[EvalRecord]] = defaultdict(list)
-
+    by_method: dict[str, list[EvalRecord]] = defaultdict(list)
     for r in records:
-        by_method_cat[(r.method, r.category)].append(r)
-        by_method_all[r.method].append(r)
+        by_method[r.method].append(r)
 
     summary = {}
-    for method, items in by_method_all.items():
-        cats = sorted({r.category for r in items})
-        cat_stats = {}
-        for c in cats:
-            sub = by_method_cat[(method, c)]
-            cat_stats[c] = {
-                "n": len(sub),
-                "avg_f1": round(sum(x.f1 for x in sub) / len(sub), 4),
-                "avg_prompt_tokens": round(sum(x.prompt_tokens for x in sub) / len(sub), 1),
-                "avg_retrieved_tokens": round(sum(x.retrieved_tokens for x in sub) / len(sub), 1),
-            }
+    for method, items in by_method.items():
+        main = [r for r in items if r.category != "adversarial"]
+        adv = [r for r in items if r.category == "adversarial"]
+        cats: dict[str, list[EvalRecord]] = defaultdict(list)
+        for r in main:
+            cats[r.category].append(r)
+        by_cat = {
+            c: {"n": len(v), "avg_f1": _mean([x.f1 for x in v]),
+                "avg_prompt_tokens": _mean([x.prompt_tokens for x in v]),
+                "avg_evidence_recall": _mean([x.evidence_recall for x in v if x.evidence_recall >= 0]),
+                "avg_retrieved_tokens": _mean([x.retrieved_tokens for x in v])}
+            for c, v in sorted(cats.items())
+        }
         summary[method] = {
-            "n": len(items),
-            "overall_f1": round(sum(x.f1 for x in items) / len(items), 4),
+            "n_main": len(main),
+            "overall_f1": _mean([x.f1 for x in main]),          # 第1-4类微平均
+            "macro_f1": _mean([s["avg_f1"] for s in by_cat.values()]),
+            "refusal_rate_on_answerable": _mean([float(is_refusal(x.pred_answer)) for x in main]),
+            "adversarial_acc": _mean([x.f1 for x in adv]) if adv else None,
             "total_tokens": sum(x.total_tokens for x in items),
-            "avg_prompt_tokens": round(sum(x.prompt_tokens for x in items) / len(items), 1),
-            "by_category": cat_stats,
+            "by_category": by_cat,
+
         }
     return summary

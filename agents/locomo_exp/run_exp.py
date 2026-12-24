@@ -7,10 +7,11 @@ import logging
 import traceback
 from pathlib import Path
 from typing import Any
+import re
 
-from llm_client import CachedLLMClient
+from llm_client import LLMClient,CachedLLMClient,CachedOllamaClient
 from loaders import load_locomo, split_dev_test
-from metrics import save_records, summarize_records, token_f1
+from metrics import summarize_records,save_records,token_f1
 from schemas import EvalRecord
 from stores import BaseMemoryStore, NaiveRAGStore, StructuredMemoryStore, estimate_context_tokens
 
@@ -22,6 +23,7 @@ except ImportError:  # 未安装 tqdm 时自动退化为无操作迭代器
 logger = logging.getLogger("locomo_exp")
 logger.setLevel(logging.INFO)
 
+
 if not logger.handlers:
     handler = logging.StreamHandler(sys.stdout)
     handler.setLevel(logging.INFO)
@@ -32,11 +34,17 @@ if not logger.handlers:
 
 # 若已有 root handler，避免同一条 INFO 被打印两遍
 logger.propagate = False
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 SYSTEM_PROMPT = (
-    "你是严谨的多会话问答助手。仅依据提供的记忆证据作答；"
-    "若证据不足或存在矛盾，明确说明不确定或无法确认，不要编造。"
+    "You answer questions about past conversations using only the given memory evidence. "
+    "Reply in English with a short phrase, no explanation. "
+    "Convert relative dates (e.g. 'yesterday') to absolute dates using the timestamps. "
+    "If the evidence does not contain the answer, reply exactly: No information available."
 )
+CATEGORY_MAP = {"1": "multi_hop", "2": "temporal", "3": "open_domain",
+                "4": "single_hop", "5": "adversarial"}
+
 
 
 def configure_logging(log_path: Path | None = None) -> None:
@@ -85,7 +93,7 @@ def append_jsonl(path: Path, payload: dict[str, Any]) -> None:
 
 
 def answer_question(
-    llm: CachedLLMClient,
+    llm: LLMClient,
     store: BaseMemoryStore,
     method: str,
     qa,
@@ -94,6 +102,9 @@ def answer_question(
 ) -> EvalRecord:
     contexts = store.retrieve(qa.question, top_k=top_k)
     kept: list[str] = []
+    joined = "\n".join(kept)
+    ev_ids = set(re.findall(r"D\d+:\d+", " ".join(qa.evidence)))
+    recall = sum(f"[{e} " in joined for e in ev_ids) / len(ev_ids) if ev_ids else -1.0
     used = 0
     for c in contexts:
         c_tok = estimate_context_tokens([c])
@@ -102,7 +113,7 @@ def answer_question(
         kept.append(c)
         used += c_tok
 
-    user_prompt = "记忆证据：\n" + "\n---\n".join(kept) + f"\n\n问题：{qa.question}\n请给出简洁准确的回答："
+    user_prompt = ("Memory evidence:\n" + "\n---\n".join(kept) + f"\n\nQuestion: {qa.question}\nShort answer:")
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": user_prompt},
@@ -120,6 +131,8 @@ def answer_question(
         gold_answer=qa.answer,
         pred_answer=pred,
         f1=f1,
+        evidence_recall=recall,
+        done_reason=resp.get("done_reason", ""),
         prompt_tokens=resp["prompt_tokens"],
         completion_tokens=resp["completion_tokens"],
         total_tokens=resp["total_tokens"],
@@ -143,9 +156,11 @@ def main() -> None:
     args = parser.parse_args()
 
     out_dir = Path(args.out_dir)
-    records_path = out_dir / f"records_{args.split}.jsonl"
-    errors_path = out_dir / f"errors_{args.split}.jsonl"
-    log_path = out_dir / f"run_{args.split}.log"
+    tag = f"{args.split}_{args.model.replace(':', '-').replace('/', '-')}_k{args.top_k}_ctx{args.max_context_tokens}"
+    records_path = out_dir / f"records_{tag}.jsonl"
+    errors_path  = out_dir / f"errors_{tag}.jsonl"
+    log_path     = out_dir / f"run_{tag}.log"
+    summary_path = out_dir / f"summary_{tag}.json"
     configure_logging(log_path)
 
     conversations, qas = load_locomo(args.data)
@@ -153,9 +168,9 @@ def main() -> None:
     dev_qas, test_qas = split_dev_test(conv_ids, qas, dev_size=args.dev_size)
     target_qas = dev_qas if args.split == "dev" else test_qas if args.split == "test" else qas
 
-    llm = CachedLLMClient(model=args.model, cache_dir=Path(args.cache_dir) / "llm", temperature=0.0)
+    llm = CachedOllamaClient(model=args.model, cache_dir=Path(args.cache_dir) / "llm", temperature=0.0)
     stores: dict[str, BaseMemoryStore] = {
-        "naive_rag": NaiveRAGStore(Path(args.cache_dir) / "stores", chunk_size=4),
+        "naive_rag": NaiveRAGStore(Path(args.cache_dir) / "stores", chunk_size=6),
         "structured_mem": StructuredMemoryStore(Path(args.cache_dir) / "stores", llm=llm),
     }
 
@@ -185,7 +200,7 @@ def main() -> None:
         if done_keys:
             logger.info("断点续跑已加载 %d 条历史记录，将跳过已完成任务。", len(done_keys))
 
-    tasks = [(method, store, qa) for method, store in stores.items() for qa in target_qas]
+    tasks = [(method, store, qa) for method, store in stores.items() for qa in target_qas][:50]
     total_tasks = len(tasks)
     skipped = 0
     succeeded = 0
@@ -196,6 +211,7 @@ def main() -> None:
         if tqdm is not None
         else tasks
     )
+    loaded: dict[str, str | None] = {m: None for m in stores}
 
     for idx, (method, store, qa) in enumerate(iterator, start=1):
         key = (method, qa.qid)
@@ -204,6 +220,9 @@ def main() -> None:
             continue
 
         try:
+            if loaded[method] != qa.conv_id:          # 切换到该题所属的对话
+                store.build_or_load(qa.conv_id, conversations[qa.conv_id])
+                loaded[method] = qa.conv_id
             rec = answer_question(
                 llm=llm,
                 store=store,
@@ -248,7 +267,7 @@ def main() -> None:
         save_records(all_records, records_path)
 
     summary = summarize_records(all_records) if all_records else {}
-    summary_path = out_dir / f"summary_{args.split}.json"
+    summary_path = out_dir / f"summary_{tag}.json"
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     logger.info(
         "评测结束: 累计成功=%d, 本次跳过=%d, 本次失败=%d, 汇总已写入 %s",

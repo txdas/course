@@ -6,13 +6,9 @@ from typing import Any
 
 from schemas import QAItem, Turn
 
-CATEGORY_MAP = {
-    "1": "single_hop",
-    "2": "multi_hop",
-    "3": "temporal",
-    "4": "open_domain",
-    "5": "adversarial",
-}
+
+CATEGORY_MAP = {"1": "multi_hop", "2": "temporal", "3": "open_domain",
+                "4": "single_hop", "5": "adversarial"}
 
 
 def _normalize_category(raw: Any) -> str:
@@ -53,14 +49,18 @@ def load_locomo(path: str | Path) -> tuple[dict[str, list[Turn]], list[QAItem]]:
         for sk in session_keys:
             ts = session_dates.get(sk, "")
             for t in conv_obj.get(sk, []):
+                text = str(t.get("text", "")).strip()
+                if t.get("blip_caption"):
+                    text += f" [shared image: {t['blip_caption']}]"
                 turns.append(
                     Turn(
                         conv_id=conv_id,
                         session_id=sk,
                         turn_idx=global_idx,
                         speaker=str(t.get("speaker", "unknown")),
-                        text=str(t.get("text", "")).strip(),
+                        text=text,
                         timestamp=ts,
+                        dia_id=str(t.get("dia_id", "")),
                     )
                 )
                 global_idx += 1
@@ -68,6 +68,10 @@ def load_locomo(path: str | Path) -> tuple[dict[str, list[Turn]], list[QAItem]]:
         conversations[conv_id] = turns
 
         for q_idx, qa in enumerate(item.get("qa", [])):
+            category = _normalize_category(qa.get("category", qa.get("type", "unknown")))
+            answer = qa.get("answer")
+            if category == "adversarial" or answer is None:
+                answer = "No information available"      # 不要用 adversarial_answer
             qas.append(
                 QAItem(
                     qid=str(qa.get("id") or f"{conv_id}_q{q_idx}"),
