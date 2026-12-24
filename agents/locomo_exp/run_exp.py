@@ -14,6 +14,10 @@ from loaders import load_locomo, split_dev_test
 from metrics import summarize_records,save_records,token_f1
 from schemas import EvalRecord
 from stores import BaseMemoryStore, NaiveRAGStore, StructuredMemoryStore, estimate_context_tokens
+from metrics import save_records, summarize_records, score_answer
+from stores import (BaseMemoryStore, FullContextStore, NaiveRAGStore, OracleEvidenceStore,
+                    StructuredMemoryStore, estimate_context_tokens, evidence_ids,
+                    render_full_context)
 
 try:
     from tqdm import tqdm
@@ -92,51 +96,44 @@ def append_jsonl(path: Path, payload: dict[str, Any]) -> None:
         f.flush()
 
 
-def answer_question(
-    llm: LLMClient,
-    store: BaseMemoryStore,
-    method: str,
-    qa,
-    top_k: int = 5,
-    max_context_tokens: int = 3000,
-) -> EvalRecord:
-    contexts = store.retrieve(qa.question, top_k=top_k)
-    kept: list[str] = []
-    joined = "\n".join(kept)
-    ev_ids = set(re.findall(r"D\d+:\d+", " ".join(qa.evidence)))
-    recall = sum(f"[{e} " in joined for e in ev_ids) / len(ev_ids) if ev_ids else -1.0
-    used = 0
-    for c in contexts:
-        c_tok = estimate_context_tokens([c])
-        if kept and used + c_tok > max_context_tokens:
-            break
-        kept.append(c)
-        used += c_tok
+def answer_question(llm, store, method, qa, top_k=5, max_context_tokens=3000) -> EvalRecord:
+    contexts = store.retrieve_for(qa, top_k=top_k)
+    if store.unbounded:
+        kept, used = contexts, estimate_context_tokens(contexts)
+    else:
+        kept, used = [], 0
+        for c in contexts:
+            c_tok = estimate_context_tokens([c])
+            if kept and used + c_tok > max_context_tokens:
+                break
+            kept.append(c)
+            used += c_tok
 
-    user_prompt = ("Memory evidence:\n" + "\n---\n".join(kept) + f"\n\nQuestion: {qa.question}\nShort answer:")
+    joined = "\n---\n".join(kept)
+    ids = evidence_ids(qa.evidence)
+    recall = (
+        sum(bool(re.search(re.escape(e) + r"(?!\d)", joined)) for e in ids) / len(ids)
+        if ids else -1.0
+    )
+
+    # 证据在前、问题在后：同一段对话的相邻问题共享长前缀，便于服务端复用缓存
+    user_prompt = f"Memory evidence:\n{joined}\n\nQuestion: {qa.question}\nShort answer:"
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": user_prompt},
     ]
     resp = llm.chat(messages)
     pred = resp["content"].strip()
-    f1 = token_f1(pred, qa.answer)
+    if not pred:
+        raise RuntimeError("empty response")
 
     return EvalRecord(
-        qid=qa.qid,
-        conv_id=qa.conv_id,
-        category=qa.category,
-        method=method,
-        question=qa.question,
-        gold_answer=qa.answer,
-        pred_answer=pred,
-        f1=f1,
-        evidence_recall=recall,
-        done_reason=resp.get("done_reason", ""),
-        prompt_tokens=resp["prompt_tokens"],
-        completion_tokens=resp["completion_tokens"],
-        total_tokens=resp["total_tokens"],
-        retrieved_tokens=used,
+        qid=qa.qid, conv_id=qa.conv_id, category=qa.category, method=method,
+        question=qa.question, gold_answer=qa.answer, pred_answer=pred,
+        f1=score_answer(pred, qa.answer, qa.category),
+        prompt_tokens=resp["prompt_tokens"], completion_tokens=resp["completion_tokens"],
+        total_tokens=resp["total_tokens"], retrieved_tokens=used,
+        evidence_recall=recall, done_reason=resp.get("done_reason", ""),
     )
 
 
@@ -148,11 +145,13 @@ def main() -> None:
     parser.add_argument("--model", default="gpt-4o-mini")
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument("--max-context-tokens", type=int, default=3000)
-    parser.add_argument("--cache-dir", default="cache")
+    parser.add_argument("--cache-dir", default="caches")
     parser.add_argument("--out-dir", default="outputs")
     parser.add_argument("--log-every", type=int, default=25, help="每 N 条打印一次进度日志")
     parser.add_argument("--no-resume", action="store_true", help="忽略已有记录并重新生成 records JSONL")
     parser.add_argument("--dry-run", action="store_true", help="只验证加载与建库缓存，不请求 LLM")
+    parser.add_argument("--methods", default="naive_rag,structured_mem,full_context,oracle_evidence")
+    parser.add_argument("--num-ctx", type=int, default=8192, help="检索类方法的上下文长度")
     args = parser.parse_args()
 
     out_dir = Path(args.out_dir)
@@ -167,14 +166,27 @@ def main() -> None:
     conv_ids = sorted(conversations.keys())
     dev_qas, test_qas = split_dev_test(conv_ids, qas, dev_size=args.dev_size)
     target_qas = dev_qas if args.split == "dev" else test_qas if args.split == "test" else qas
-
+    cache = Path(args.cache_dir)
     llm = CachedOllamaClient(model=args.model, cache_dir=Path(args.cache_dir) / "llm", temperature=0.0)
-    stores: dict[str, BaseMemoryStore] = {
-        "naive_rag": NaiveRAGStore(Path(args.cache_dir) / "stores", chunk_size=6),
-        "structured_mem": StructuredMemoryStore(Path(args.cache_dir) / "stores", llm=llm),
+    all_stores: dict[str, BaseMemoryStore] = {
+        "naive_rag": NaiveRAGStore(cache / "stores", chunk_size=4),
+        "structured_mem": StructuredMemoryStore(cache / "stores", llm=llm),
+        "full_context": FullContextStore(cache / "stores"),
+        "oracle_evidence": OracleEvidenceStore(cache / "stores"),
     }
+    stores = {m: all_stores[m] for m in (x.strip() for x in args.methods.split(",")) if m}
 
-    target_convs = sorted({q.conv_id for q in target_qas})
+
+    target_convs = sorted({q.conv_id for q in target_qas})        # 原有
+
+    # 全文基线需要更大的 num_ctx：按最长对话的估计 token 数推算，并留 30% 余量
+    llms: dict[str, LLMClient] = {}
+    if "full_context" in stores:
+        longest = max(estimate_context_tokens([render_full_context(conversations[c])]) for c in target_convs)
+        full_ctx = (int(longest * 1.3 + 1024) // 4096 + 1) * 4096
+        logger.info("full_context：估计最长 %d token，num_ctx 设为 %d", longest, full_ctx)
+        llms["full_context"] = CachedOllamaClient(model=args.model, cache_dir=cache / "llm",
+                                                  temperature=0.0, num_ctx=full_ctx, num_predict=128)
     for name, store in stores.items():
         for cid in target_convs:
             store.build_or_load(cid, conversations[cid])
@@ -200,7 +212,8 @@ def main() -> None:
         if done_keys:
             logger.info("断点续跑已加载 %d 条历史记录，将跳过已完成任务。", len(done_keys))
 
-    tasks = [(method, store, qa) for method, store in stores.items() for qa in target_qas][:50]
+    tasks = [(m, s, qa) for m, s in stores.items() for qa in target_qas[:100]
+             if not (m == "oracle_evidence" and qa.category == "adversarial")]
     total_tasks = len(tasks)
     skipped = 0
     succeeded = 0
@@ -223,14 +236,8 @@ def main() -> None:
             if loaded[method] != qa.conv_id:          # 切换到该题所属的对话
                 store.build_or_load(qa.conv_id, conversations[qa.conv_id])
                 loaded[method] = qa.conv_id
-            rec = answer_question(
-                llm=llm,
-                store=store,
-                method=method,
-                qa=qa,
-                top_k=args.top_k,
-                max_context_tokens=args.max_context_tokens,
-            )
+            rec = answer_question(llm=llms.get(method, llm), store=store, method=method, qa=qa,
+                top_k=args.top_k,max_context_tokens=args.max_context_tokens,)
             all_records.append(rec)
             done_keys.add(key)
             append_jsonl(records_path, rec.__dict__)

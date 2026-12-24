@@ -11,11 +11,35 @@ from collections import Counter
 from llm_client import LLMClient, count_tokens_approx
 from schemas import FactCard, Turn
 
+def evidence_ids(evidence: list[str]) -> list[str]:
+    """把 qa.evidence 规整成 ['D1:3', ...]，兼容 'D8:6; D9:17'、前导零等不规范写法。"""
+    pairs = re.findall(r"D(\d+):(\d+)", " ".join(evidence))
+    return list(dict.fromkeys(f"D{int(a)}:{int(b)}" for a, b in pairs))
+
+
+def _fmt_turn(t: Turn) -> str:
+    return f"[{t.dia_id} | {t.session_id} | {t.timestamp}] {t.speaker}: {t.text}"
+
+
+def render_full_context(turns: list[Turn]) -> str:
+    """整段对话原文。日期按会话只写一次，比逐行带时间戳明显省 token。"""
+    lines: list[str] = []
+    last = None
+    for t in turns:
+        if t.session_id != last:
+            lines.append(f"\n## {t.session_id} | {t.timestamp}")
+            last = t.session_id
+        lines.append(f"[{t.dia_id}] {t.speaker}: {t.text}")
+    return "\n".join(lines).strip()
+
 
 class BaseMemoryStore(ABC):
+    unbounded = False   # True：不受 max_context_tokens 截断（仅用于上界基线）
+
     def __init__(self, cache_root: str | Path, config_tag: str) -> None:
         self.cache_root = Path(cache_root)
         self.config_tag = config_tag
+
 
     def _conv_cache_path(self, conv_id: str) -> Path:
         tag_hash = hashlib.md5(self.config_tag.encode("utf-8")).hexdigest()[:8]
@@ -30,6 +54,9 @@ class BaseMemoryStore(ABC):
             return
         self._ingest(conv_id, turns)
         path.write_text(json.dumps(self._dump_state(), ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def retrieve_for(self, qa, top_k: int = 5) -> list[str]:
+        return self.retrieve(qa.question, top_k=top_k)
 
     @abstractmethod
     def _ingest(self, conv_id: str, turns: list[Turn]) -> None: ...
@@ -61,7 +88,7 @@ class NaiveRAGStore(BaseMemoryStore):
         for i in range(0, len(turns), self.chunk_size):
             batch = turns[i : i + self.chunk_size]
             ts = batch[0].timestamp if batch else ""
-            lines = [f"[{t.dia_id} | {t.session_id} | {t.timestamp}] {t.speaker}: {t.text}" for t in batch]
+            lines = [_fmt_turn(t) for t in batch]
             text = "\n".join(lines)
             self.chunks.append({"chunk_id": f"{conv_id}_{i}", "timestamp": ts, "text": text})
 
@@ -150,6 +177,53 @@ class StructuredMemoryStore(BaseMemoryStore):
         fact_hits = [line for score, line in scored[:top_k] if score > 0]
         raw_hits = self.fallback_rag.retrieve(query, top_k=max(1, top_k // 2))
         return fact_hits + raw_hits
+
+
+class FullContextStore(BaseMemoryStore):
+    """上界基线：整段对话原文放进上下文，不做检索。"""
+    unbounded = True
+
+    def __init__(self, cache_root: str | Path) -> None:
+        super().__init__(cache_root, config_tag="full_context_v1")
+        self.text = ""
+
+    def _ingest(self, conv_id: str, turns: list[Turn]) -> None:
+        self.text = render_full_context(turns)
+
+    def _dump_state(self) -> dict:
+        return {"text": self.text}
+
+    def _load_state(self, state: dict) -> None:
+        self.text = state["text"]
+
+    def retrieve(self, query: str, top_k: int = 5) -> list[str]:
+        return [self.text]
+
+
+class OracleEvidenceStore(BaseMemoryStore):
+    """上界基线：只提供标准答案所在的证据轮次（来自 qa.evidence），按对话顺序排列。"""
+    unbounded = True
+
+    def __init__(self, cache_root: str | Path) -> None:
+        super().__init__(cache_root, config_tag="oracle_evidence_v1")
+        self.lines: dict[str, str] = {}   # dia_id -> 行文本，保持对话顺序
+
+    def _ingest(self, conv_id: str, turns: list[Turn]) -> None:
+        self.lines = {t.dia_id: _fmt_turn(t) for t in turns if t.dia_id}
+
+    def _dump_state(self) -> dict:
+        return {"lines": self.lines}
+
+    def _load_state(self, state: dict) -> None:
+        self.lines = state["lines"]
+
+    def retrieve(self, query: str, top_k: int = 5) -> list[str]:
+        return []   # 需要 qa.evidence，只能通过 retrieve_for 使用
+
+    def retrieve_for(self, qa, top_k: int = 5) -> list[str]:
+        order = {k: n for n, k in enumerate(self.lines)}
+        ids = sorted((i for i in evidence_ids(qa.evidence) if i in order), key=order.__getitem__)
+        return [self.lines[i] for i in ids]
 
 
 def estimate_context_tokens(contexts: list[str]) -> int:
