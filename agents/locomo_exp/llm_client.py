@@ -32,7 +32,7 @@ class LLMClient:
         raise NotImplementedError
 
 
-class CachedLLMClient(LLMClient):
+class CachedOpenAIClient(LLMClient):
     def __init__(
         self,
         model: str,

@@ -8,8 +8,9 @@ import traceback
 from pathlib import Path
 from typing import Any
 import re
+from tqdm import tqdm
 
-from llm_client import LLMClient,CachedLLMClient,CachedOllamaClient
+from llm_client import LLMClient,CachedOpenAIClient,CachedOllamaClient
 from loaders import load_locomo, split_dev_test
 from metrics import summarize_records,save_records,token_f1
 from schemas import EvalRecord
@@ -18,11 +19,18 @@ from metrics import save_records, summarize_records, score_answer
 from stores import (BaseMemoryStore, FullContextStore, NaiveRAGStore, OracleEvidenceStore,
                     StructuredMemoryStore, estimate_context_tokens, evidence_ids,
                     render_full_context)
+from functools import lru_cache
+from retrieval import CrossEncoderReranker, OllamaEmbedder
+from stores import HybridRAGStore   # 加到原有的 stores 导入里
 
-try:
-    from tqdm import tqdm
-except ImportError:  # 未安装 tqdm 时自动退化为无操作迭代器
-    tqdm = None  # type: ignore[assignment]
+@lru_cache(maxsize=None)
+def get_embedder(model: str) -> OllamaEmbedder:
+    return OllamaEmbedder(model)
+
+@lru_cache(maxsize=None)
+def get_reranker(name: str) -> CrossEncoderReranker:
+    return CrossEncoderReranker(name)
+
 
 logger = logging.getLogger("locomo_exp")
 logger.setLevel(logging.INFO)
@@ -142,7 +150,10 @@ def main() -> None:
     parser.add_argument("--data", required=True, help="LoCoMo JSON 路径")
     parser.add_argument("--split", default="dev", choices=["dev", "test", "all"])
     parser.add_argument("--dev-size", type=int, default=2)
-    parser.add_argument("--model", default="gpt-4o-mini")
+    parser.add_argument("--local",action="store_true",default=True)
+    parser.add_argument("--model", default="gemma4:e2b")
+    parser.add_argument("--base_url", default="http://localhost:11434/v1")
+    parser.add_argument("--api_key", default="ollama")
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument("--max-context-tokens", type=int, default=3000)
     parser.add_argument("--cache-dir", default="caches")
@@ -152,6 +163,12 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true", help="只验证加载与建库缓存，不请求 LLM")
     parser.add_argument("--methods", default="naive_rag,structured_mem,full_context,oracle_evidence")
     parser.add_argument("--num-ctx", type=int, default=8192, help="检索类方法的上下文长度")
+    parser.add_argument("--embed-model", default="bge-m3")
+    parser.add_argument("--reranker", default="BAAI/bge-reranker-v2-m3")
+    parser.add_argument("--chunk-size", type=int, default=2)
+    parser.add_argument("--pool", type=int, default=30)
+
+
     args = parser.parse_args()
 
     out_dir = Path(args.out_dir)
@@ -167,14 +184,25 @@ def main() -> None:
     dev_qas, test_qas = split_dev_test(conv_ids, qas, dev_size=args.dev_size)
     target_qas = dev_qas if args.split == "dev" else test_qas if args.split == "test" else qas
     cache = Path(args.cache_dir)
-    llm = CachedOllamaClient(model=args.model, cache_dir=Path(args.cache_dir) / "llm", temperature=0.0)
-    all_stores: dict[str, BaseMemoryStore] = {
-        "naive_rag": NaiveRAGStore(cache / "stores", chunk_size=4),
-        "structured_mem": StructuredMemoryStore(cache / "stores", llm=llm),
-        "full_context": FullContextStore(cache / "stores"),
-        "oracle_evidence": OracleEvidenceStore(cache / "stores"),
+    if args.local:
+        llm = CachedOllamaClient(model=args.model, cache_dir=Path(args.cache_dir) / "llm", temperature=0.0)
+    else:
+        llm = CachedOpenAIClient(model=args.model, base_url=args.base_url, api_key=args.api_key, cache_dir=Path(args.cache_dir) / "llm", temperature=0.0)
+    stores_dir = cache / "stores"
+    factories = {
+        "naive_rag": lambda: NaiveRAGStore(stores_dir, chunk_size=args.chunk_size),
+        "structured_mem": lambda: StructuredMemoryStore(stores_dir, llm=llm, chunk_size=args.chunk_size),
+        "full_context": lambda: FullContextStore(stores_dir),
+        "oracle_evidence": lambda: OracleEvidenceStore(stores_dir),
+        "hybrid_rag": lambda: HybridRAGStore(
+            stores_dir, chunk_size=args.chunk_size,
+            embedder=get_embedder(args.embed_model), pool=args.pool),
+        "hybrid_rerank": lambda: HybridRAGStore(
+            stores_dir, chunk_size=args.chunk_size,
+            embedder=get_embedder(args.embed_model),
+            reranker=get_reranker(args.reranker), pool=args.pool),
     }
-    stores = {m: all_stores[m] for m in (x.strip() for x in args.methods.split(",")) if m}
+    stores = {m: factories[m]() for m in (x.strip() for x in args.methods.split(",")) if m}
 
 
     target_convs = sorted({q.conv_id for q in target_qas})        # 原有

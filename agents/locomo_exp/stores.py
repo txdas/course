@@ -4,6 +4,9 @@ import hashlib
 import json
 import math
 import re
+import base64
+import numpy as np
+from retrieval import BM25Index, rrf_fuse
 from abc import ABC, abstractmethod
 from pathlib import Path
 from collections import Counter
@@ -131,11 +134,11 @@ class StructuredMemoryStore(BaseMemoryStore):
     Day 3 可在此接入 LLM 抽取与 (subject, attribute) 时序覆盖/冲突标记。
     """
 
-    def __init__(self, cache_root: str | Path, llm: LLMClient | None = None) -> None:
+    def __init__(self, cache_root: str | Path, llm: LLMClient | None = None, chunk_size: int = 4) -> None:
         super().__init__(cache_root, config_tag="structured_mem_v2")
         self.llm = llm
         self.facts: list[FactCard] = []
-        self.fallback_rag = NaiveRAGStore(cache_root=Path(cache_root) / "raw_fallback", chunk_size=6)
+        self.fallback_rag = NaiveRAGStore(cache_root=Path(cache_root) / "raw_fallback", chunk_size=chunk_size)
 
     def _ingest(self, conv_id: str, turns: list[Turn]) -> None:
         self.fallback_rag._ingest(conv_id, turns)
@@ -224,6 +227,81 @@ class OracleEvidenceStore(BaseMemoryStore):
         order = {k: n for n, k in enumerate(self.lines)}
         ids = sorted((i for i in evidence_ids(qa.evidence) if i in order), key=order.__getitem__)
         return [self.lines[i] for i in ids]
+
+class HybridRAGStore(NaiveRAGStore):
+    """BM25 + 向量（RRF 融合）+ 可选交叉编码器重排。chunk 切分沿用 NaiveRAGStore。
+
+    mode / reranker / pool 都是查询期参数，可随时修改而无需重建索引；
+    向量存进缓存，换 embed 模型或 chunk_size 会自动落到新的缓存目录。
+    """
+
+    def __init__(
+        self,
+        cache_root: str | Path,
+        chunk_size: int = 4,
+        *,
+        embedder,
+        mode: str = "hybrid",      # bm25 | dense | hybrid
+        reranker=None,             # CrossEncoderReranker 或 None
+        pool: int = 30,
+        rrf_k: int = 60,
+        chronological: bool = True,
+    ) -> None:
+        super().__init__(cache_root, chunk_size=chunk_size)
+        model_tag = re.sub(r"[^\w.-]", "-", embedder.model)
+        self.config_tag = f"hybrid_c{chunk_size}_{model_tag}_v1"
+        self.embedder, self.mode, self.reranker = embedder, mode, reranker
+        self.pool, self.rrf_k, self.chronological = pool, rrf_k, chronological
+        self.emb = np.zeros((0, 0), dtype=np.float32)
+        self._bm25: BM25Index | None = None
+
+    def _ingest(self, conv_id: str, turns: list[Turn]) -> None:
+        super()._ingest(conv_id, turns)
+        self.emb = self.embedder.embed([c["text"] for c in self.chunks])
+        self._bm25 = None
+
+    def _dump_state(self) -> dict:
+        # 基类用 indent=2 写 JSON，直接存 float 列表会每个数字占一行；改存 float16 的 base64
+        state = super()._dump_state()
+        state["embed_model"] = self.embedder.model
+        state["emb_shape"] = list(self.emb.shape)
+        state["emb_b64"] = base64.b64encode(self.emb.astype(np.float16).tobytes()).decode("ascii")
+        return state
+
+    def _load_state(self, state: dict) -> None:
+        super()._load_state(state)
+        raw = np.frombuffer(base64.b64decode(state["emb_b64"]), dtype=np.float16)
+        emb = raw.reshape(tuple(state["emb_shape"])).astype(np.float32)
+        self.emb = emb / np.maximum(np.linalg.norm(emb, axis=1, keepdims=True), 1e-12)
+        self._bm25 = None
+
+    def rank(self, query: str) -> list[int]:
+        """返回按相关性排序的 chunk 下标（最多 pool 个；开了重排则是重排后的顺序）。"""
+        if self.mode not in ("bm25", "dense", "hybrid"):
+            raise ValueError(f"未知 mode: {self.mode}")
+        if not self.chunks:
+            return []
+        lists: list[list[int]] = []
+        if self.mode in ("bm25", "hybrid"):
+            if self._bm25 is None:
+                self._bm25 = BM25Index([c["text"] for c in self.chunks])
+            s = self._bm25.scores(query)
+            lists.append([int(i) for i in np.argsort(-s, kind="stable")[: self.pool] if s[i] > 0])
+        if self.mode in ("dense", "hybrid"):
+            s = self.emb @ self.embedder.embed([query], is_query=True)[0]
+            lists.append([int(i) for i in np.argsort(-s, kind="stable")[: self.pool]])
+        ranked = lists[0] if len(lists) == 1 else rrf_fuse(lists, self.rrf_k)
+        if self.reranker is not None and ranked:
+            cand = ranked[: self.pool]
+            sc = np.asarray(self.reranker.score(query, [self.chunks[i]["text"] for i in cand]))
+            ranked = [cand[j] for j in np.argsort(-sc, kind="stable")]
+        return ranked
+
+    def retrieve(self, query: str, top_k: int = 5) -> list[str]:
+        idx = self.rank(query)[:top_k]
+        if self.chronological:      # 按对话先后排列，利于时序类问题
+            idx = sorted(idx)
+        return [self.chunks[i]["text"] for i in idx]
 
 
 def estimate_context_tokens(contexts: list[str]) -> int:
