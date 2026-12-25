@@ -108,6 +108,7 @@ def summarize_records(records: list[EvalRecord]) -> dict:
             "refusal_rate_on_answerable": _mean([float(is_refusal(x.pred_answer)) for x in main]),
             "adversarial_acc": _mean([x.f1 for x in adv]) if adv else None,
             "total_tokens": sum(x.total_tokens for x in items),
+            "avg_searches": _mean([float(x.extra.get("n_search", 0)) for x in main]) if any("n_search" in x.extra for x in main) else None,
             "by_category": by_cat,
 
         }

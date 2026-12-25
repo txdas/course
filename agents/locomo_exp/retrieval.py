@@ -130,3 +130,38 @@ class CrossEncoderReranker:
             [(query, d) for d in docs], batch_size=self.batch_size, show_progress_bar=False
         )
         return [float(x) for x in s]
+
+
+def hybrid_rank(
+    query: str,
+    texts: list[str],
+    *,
+    bm25: "BM25Index | None",
+    emb: np.ndarray,
+    embedder,
+    mode: str = "hybrid",
+    pool: int = 30,
+    rrf_k: int = 60,
+    reranker=None,
+) -> list[int]:
+    """对一组文本做 BM25 / 向量 / 混合 排序，可选重排；返回按相关性排序的下标。
+
+    HybridRAGStore.rank 是同样逻辑；这里抽成函数供抽取式记忆层复用。
+    """
+    if mode not in ("bm25", "dense", "hybrid"):
+        raise ValueError(f"未知 mode: {mode}")
+    if not texts:
+        return []
+    lists: list[list[int]] = []
+    if mode in ("bm25", "hybrid"):
+        s = bm25.scores(query)
+        lists.append([int(i) for i in np.argsort(-s, kind="stable")[:pool] if s[i] > 0])
+    if mode in ("dense", "hybrid"):
+        s = emb @ embedder.embed([query], is_query=True)[0]
+        lists.append([int(i) for i in np.argsort(-s, kind="stable")[:pool]])
+    ranked = lists[0] if len(lists) == 1 else rrf_fuse(lists, rrf_k)
+    if reranker is not None and ranked:
+        cand = ranked[:pool]
+        sc = np.asarray(reranker.score(query, [texts[i] for i in cand]))
+        ranked = [cand[j] for j in np.argsort(-sc, kind="stable")]
+    return ranked

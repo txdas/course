@@ -22,6 +22,19 @@ from stores import (BaseMemoryStore, FullContextStore, NaiveRAGStore, OracleEvid
 from functools import lru_cache
 from retrieval import CrossEncoderReranker, OllamaEmbedder
 from stores import HybridRAGStore   # 加到原有的 stores 导入里
+from extractive_store import ExtractiveMemoryStore
+from hier_store import HierTimeStore
+from agentic import AgenticReader, CachedOllamaToolClient, answer_question_agentic
+
+@lru_cache(maxsize=None)
+def get_extract_llm(model: str, cache_dir: str) -> CachedOllamaClient:
+    return CachedOllamaClient(model=model, cache_dir=Path(cache_dir) / "llm_extract",
+                              temperature=0.0, num_ctx=8192, num_predict=1024)
+
+@lru_cache(maxsize=None)
+def get_tree_llm(model: str, cache_dir: str) -> CachedOllamaClient:
+    return CachedOllamaClient(model=model, cache_dir=Path(cache_dir) / "llm_tree",
+                              temperature=0.0, num_ctx=8192, num_predict=320)
 
 @lru_cache(maxsize=None)
 def get_embedder(model: str) -> OllamaEmbedder:
@@ -167,6 +180,18 @@ def main() -> None:
     parser.add_argument("--reranker", default="BAAI/bge-reranker-v2-m3")
     parser.add_argument("--chunk-size", type=int, default=2)
     parser.add_argument("--pool", type=int, default=30)
+    parser.add_argument("--extract-model", default=None, help="默认与 --model 相同")
+    parser.add_argument("--window", type=int, default=6)
+    parser.add_argument("--policy", default="keep_all", choices=["keep_all", "supersede"])
+    parser.add_argument("--raw-k", type=int, default=2)
+    parser.add_argument("--tree-model", default=None, help="给了才在建库时生成摘要")
+    parser.add_argument("--segmentation", default="semantic", choices=["semantic", "fixed"])
+    parser.add_argument("--agent-mode", default="tools", choices=["tools", "json"])
+    parser.add_argument("--max-searches", type=int, default=4)
+    parser.add_argument("--agent-top-k", type=int, default=3)
+    parser.add_argument("--no-seed", action="store_true")
+    parser.add_argument("--trace", action="store_true", help="保存智能体检索轨迹")
+
 
 
     args = parser.parse_args()
@@ -201,8 +226,31 @@ def main() -> None:
             stores_dir, chunk_size=args.chunk_size,
             embedder=get_embedder(args.embed_model),
             reranker=get_reranker(args.reranker), pool=args.pool),
+        "extractive_mem": lambda: ExtractiveMemoryStore(
+            stores_dir, extract_llm=get_extract_llm(args.extract_model or args.model, args.cache_dir),
+            embedder=get_embedder(args.embed_model), window=args.window, policy=args.policy,
+            raw_k=args.raw_k, pool=args.pool),
+        "extractive_rerank": lambda: ExtractiveMemoryStore(
+            stores_dir, extract_llm=get_extract_llm(args.extract_model or args.model, args.cache_dir),
+            embedder=get_embedder(args.embed_model), reranker=get_reranker(args.reranker),
+            window=args.window, policy=args.policy, raw_k=args.raw_k, pool=args.pool),
+        "tree_mem": lambda: HierTimeStore(
+            stores_dir, embedder=get_embedder(args.embed_model),
+            llm=get_tree_llm(args.tree_model, args.cache_dir) if args.tree_model else None,
+            segmentation=args.segmentation, pool=args.pool),
+        "agent_hybrid": lambda: factories["hybrid_rag"](),
+        "agent_extractive": lambda: factories["extractive_mem"](),
+        "agent_tree": lambda: factories["tree_mem"](),
     }
     stores = {m: factories[m]() for m in (x.strip() for x in args.methods.split(",")) if m}
+    agent = None
+    if any(m.startswith("agent_") for m in stores):
+        cls = CachedOllamaToolClient if args.agent_mode == "tools" else CachedOllamaClient
+        agent_llm = cls(model=args.model, cache_dir=cache / "llm_agent", temperature=0.0,
+                        num_ctx=12288, num_predict=256)
+        agent = AgenticReader(agent_llm, mode=args.agent_mode, max_searches=args.max_searches,
+                              top_k=args.agent_top_k, seed_search=not args.no_seed)
+    trace_path = out_dir / f"traces_{args.split}.jsonl" if args.trace else None
 
 
     target_convs = sorted({q.conv_id for q in target_qas})        # 原有
@@ -264,8 +312,11 @@ def main() -> None:
             if loaded[method] != qa.conv_id:          # 切换到该题所属的对话
                 store.build_or_load(qa.conv_id, conversations[qa.conv_id])
                 loaded[method] = qa.conv_id
-            rec = answer_question(llm=llms.get(method, llm), store=store, method=method, qa=qa,
-                top_k=args.top_k,max_context_tokens=args.max_context_tokens,)
+            if method.startswith("agent_"):
+                rec = answer_question_agentic(agent, store, method, qa, trace_path=trace_path)
+            else:
+                rec = answer_question(llm=llms.get(method, llm), store=store, method=method, qa=qa,
+                                        top_k=args.top_k, max_context_tokens=args.max_context_tokens)
             all_records.append(rec)
             done_keys.add(key)
             append_jsonl(records_path, rec.__dict__)

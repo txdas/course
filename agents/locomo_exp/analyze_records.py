@@ -7,6 +7,7 @@ import json
 import os
 import random
 import re
+from tqdm import tqdm
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -14,10 +15,13 @@ from typing import Any
 from openai import OpenAI
 
 JUDGE_SYSTEM_PROMPT = (
-    "你是严格的多会话问答评测裁判。请根据标准答案（Gold）评估模型预测（Pred）是否语义等价或正确。"
-    "若标准答案为空或表示无法确认，且预测也正确拒答/声明不确定，计为 1.0；"
-    "若预测包含明显过期/矛盾事实或无中生有，计为 0.0；部分命中计为 0.5。"
-    '必须只输出合法 JSON：{"score": 0.0 | 0.5 | 1.0, "reason": "不超过30字的理由"}'
+    "You are a strict evaluator for multi-session QA. Evaluate whether the model's prediction (Pred) "
+    "is semantically equivalent to or correctly answers the question based on the gold reference (Gold). "
+    "If the gold reference is empty or indicates uncertainty/unanswerability, and the prediction properly "
+    "abstains or states uncertainty, score it 1.0; "
+    "if the prediction contains clearly outdated/contradictory facts or hallucinations, score it 0.0; "
+    "score partially correct answers as 0.5. "
+    'Output ONLY valid JSON: {"score": 0.0 | 0.5 | 1.0, "reason": "brief justification under 30 words"}'
 )
 
 
@@ -286,7 +290,7 @@ def main() -> None:
     parser.add_argument("--input", default="outputs/records_*.jsonl", help="记录文件 glob 模式")
     parser.add_argument("--out-dir", default="outputs/analysis", help="分析产物输出目录")
     parser.add_argument("--judge-model", default="", help="留空则跳过 LLM Judge，仅做帕累托与错题导出")
-    parser.add_argument("--judge-cache", default="cache/llm_judge")
+    parser.add_argument("--judge-cache", default="caches/llm_judge")
     parser.add_argument("--error-threshold", type=float, default=0.5)
     parser.add_argument("--per-group", type=int, default=5)
     parser.add_argument("--seed", type=int, default=42)
@@ -299,7 +303,7 @@ def main() -> None:
     use_judge = bool(args.judge_model.strip())
     if use_judge:
         judge = JudgeClient(model=args.judge_model.strip(), cache_dir=args.judge_cache)
-        for r in records:
+        for r in tqdm(records, desc="Judging records", unit="rec"):
             res = judge.score(
                 question=str(r.get("question", "")),
                 gold=str(r.get("gold_answer", "")),
