@@ -3,11 +3,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import re
 import logging
 import traceback
 from pathlib import Path
 from typing import Any
-import re
+from metrics_bleu import bleu1
 from tqdm import tqdm
 
 from llm_client import LLMClient,CachedOpenAIClient,CachedOllamaClient
@@ -25,6 +26,7 @@ from stores import HybridRAGStore   # 加到原有的 stores 导入里
 from extractive_store import ExtractiveMemoryStore
 from hier_store import HierTimeStore
 from agentic import AgenticReader, CachedOllamaToolClient, answer_question_agentic
+from memoryos_store import MemoryOSConfig, MemoryOSStore
 
 @lru_cache(maxsize=None)
 def get_extract_llm(model: str, cache_dir: str) -> CachedOllamaClient:
@@ -43,6 +45,14 @@ def get_embedder(model: str) -> OllamaEmbedder:
 @lru_cache(maxsize=None)
 def get_reranker(name: str) -> CrossEncoderReranker:
     return CrossEncoderReranker(name)
+
+@lru_cache(maxsize=None)
+def get_mos_llm(model: str, cache_dir: str) -> CachedOllamaClient:
+    return CachedOllamaClient(model=model, cache_dir=Path(cache_dir) / "llm_memoryos",
+                              temperature=0.0, num_ctx=8192, num_predict=200)
+
+
+
 
 
 logger = logging.getLogger("locomo_exp")
@@ -154,6 +164,7 @@ def answer_question(llm, store, method, qa, top_k=5, max_context_tokens=3000) ->
         f1=score_answer(pred, qa.answer, qa.category),
         prompt_tokens=resp["prompt_tokens"], completion_tokens=resp["completion_tokens"],
         total_tokens=resp["total_tokens"], retrieved_tokens=used,
+        extra={"bleu1": bleu1(pred, qa.answer, qa.category)},
         evidence_recall=recall, done_reason=resp.get("done_reason", ""),
     )
 
@@ -191,6 +202,9 @@ def main() -> None:
     parser.add_argument("--agent-top-k", type=int, default=3)
     parser.add_argument("--no-seed", action="store_true")
     parser.add_argument("--trace", action="store_true", help="保存智能体检索轨迹")
+    parser.add_argument("--mos-theta", type=float, default=0.6)
+    parser.add_argument("--mos-chain", action="store_true")
+    parser.add_argument("--mos-model", default=None, help="建库用的模型，默认同 --model")
 
 
 
@@ -214,6 +228,10 @@ def main() -> None:
     else:
         llm = CachedOpenAIClient(model=args.model, base_url=args.base_url, api_key=args.api_key, cache_dir=Path(args.cache_dir) / "llm", temperature=0.0)
     stores_dir = cache / "stores"
+    def make_mos(**flags) -> MemoryOSStore:
+        return MemoryOSStore(stores_dir, llm=get_mos_llm(args.mos_model or args.model, args.cache_dir),
+                             embedder=get_embedder(args.embed_model),
+                             cfg=MemoryOSConfig(theta=args.mos_theta, use_chain=args.mos_chain), **flags)
     factories = {
         "naive_rag": lambda: NaiveRAGStore(stores_dir, chunk_size=args.chunk_size),
         "structured_mem": lambda: StructuredMemoryStore(stores_dir, llm=llm, chunk_size=args.chunk_size),
@@ -241,6 +259,10 @@ def main() -> None:
         "agent_hybrid": lambda: factories["hybrid_rag"](),
         "agent_extractive": lambda: factories["extractive_mem"](),
         "agent_tree": lambda: factories["tree_mem"](),
+        "memoryos": lambda: make_mos(),
+        "memoryos_no_lpm": lambda: make_mos(use_lpm=False),
+        "memoryos_no_stm": lambda: make_mos(use_stm=False),
+        "memoryos_mtm_only": lambda: make_mos(use_stm=False, use_lpm=False),
     }
     stores = {m: factories[m]() for m in (x.strip() for x in args.methods.split(",")) if m}
     agent = None

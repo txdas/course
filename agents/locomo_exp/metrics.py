@@ -98,6 +98,7 @@ def summarize_records(records: list[EvalRecord]) -> dict:
             c: {"n": len(v), "avg_f1": _mean([x.f1 for x in v]),
                 "avg_prompt_tokens": _mean([x.prompt_tokens for x in v]),
                 "avg_evidence_recall": _mean([x.evidence_recall for x in v if x.evidence_recall >= 0]),
+                # "avg_bleu1": _mean([float(x.extra.get("bleu1", 0.0)) for x in sub]),
                 "avg_retrieved_tokens": _mean([x.retrieved_tokens for x in v])}
             for c, v in sorted(cats.items())
         }
