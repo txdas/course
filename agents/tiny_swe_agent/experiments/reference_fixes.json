@@ -1,0 +1,13 @@
+{
+  "median_even": [{"file": "calc.py", "old": "    return s[n // 2]   # BUG: 偶数个元素时应取中间两个数的平均", "new": "    return (s[n // 2 - 1] + s[n // 2]) / 2"}],
+  "chunk_list": [{"file": "listutil.py", "old": "range(0, len(lst) - n + 1, n)", "new": "range(0, len(lst), n)"}],
+  "palindrome": [{"file": "text.py", "old": "[c for c in s if c.isalnum()]", "new": "[c.lower() for c in s if c.isalnum()]"}],
+  "parse_kv": [{"file": "config.py", "old": "line.split(\"=\")", "new": "line.split(\"=\", 1)"}],
+  "fizzbuzz": [{"file": "fb.py", "old": "        if i % 3 == 0:\n            out.append(\"Fizz\")\n        elif i % 5 == 0:\n            out.append(\"Buzz\")\n        elif i % 15 == 0:\n            out.append(\"FizzBuzz\")\n", "new": "        if i % 15 == 0:\n            out.append(\"FizzBuzz\")\n        elif i % 3 == 0:\n            out.append(\"Fizz\")\n        elif i % 5 == 0:\n            out.append(\"Buzz\")\n"}],
+  "flatten": [{"file": "nest.py", "old": "            out.extend(x)", "new": "            out.extend(flatten(x))"}],
+  "textstats": [
+    {"file": "textstats/tokenize.py", "old": "def words(text):", "new": "import re\n\n\ndef words(text):"},
+    {"file": "textstats/tokenize.py", "old": "    return text.split()", "new": "    return re.findall(r\"[a-z0-9']+\", text.lower())"}
+  ],
+  "bank": [{"file": "account.py", "old": "        self.withdraw(amount)\n", "new": "        self.withdraw(amount)\n        other.deposit(amount)\n"}]
+}

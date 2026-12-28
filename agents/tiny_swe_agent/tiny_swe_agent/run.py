@@ -34,9 +34,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-t", "--task", help="任务描述（文本）")
     p.add_argument("--task-file", help="从文件读取任务描述")
     # 模型
-    p.add_argument("-m","--model", default="gemma4:e2b")
-    p.add_argument("--base_url", default="http://localhost:11434/v1")
-    p.add_argument("--api_key", default="ollama")
+    p.add_argument("-m", "--model", required=True, help="模型名，如 qwen2.5-coder:7b")
+    p.add_argument("--base-url", default=None, help="默认读 OPENAI_BASE_URL，否则为 Ollama 本地端点")
+    p.add_argument("--api-key", default=None, help="默认读 OPENAI_API_KEY，否则为 'ollama'")
     p.add_argument("--temperature", type=float, default=0.0)
     p.add_argument("--max-tokens", type=int, default=None)
     p.add_argument("--extra-body", default=None, help='JSON，原样传给接口，如 \'{"reasoning_effort":"none"}\'')
