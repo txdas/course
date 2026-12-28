@@ -27,6 +27,13 @@ from extractive_store import ExtractiveMemoryStore
 from hier_store import HierTimeStore
 from agentic import AgenticReader, CachedOllamaToolClient, answer_question_agentic
 from memoryos_store import MemoryOSConfig, MemoryOSStore
+from mem0_store import Mem0Store
+
+@lru_cache(maxsize=None)
+def get_mem0_llm(model: str, cache_dir: str) -> CachedOllamaClient:
+    return CachedOllamaClient(model=model, cache_dir=Path(cache_dir) / "llm_mem0",
+                              temperature=0.0, num_ctx=8192, num_predict=256)
+
 
 @lru_cache(maxsize=None)
 def get_extract_llm(model: str, cache_dir: str) -> CachedOllamaClient:
@@ -205,6 +212,7 @@ def main() -> None:
     parser.add_argument("--mos-theta", type=float, default=0.6)
     parser.add_argument("--mos-chain", action="store_true")
     parser.add_argument("--mos-model", default=None, help="建库用的模型，默认同 --model")
+    parser.add_argument("--mem0-model", default=None, help="建库用的模型，默认同 --model")
 
 
 
@@ -232,6 +240,9 @@ def main() -> None:
         return MemoryOSStore(stores_dir, llm=get_mos_llm(args.mos_model or args.model, args.cache_dir),
                              embedder=get_embedder(args.embed_model),
                              cfg=MemoryOSConfig(theta=args.mos_theta, use_chain=args.mos_chain), **flags)
+    def make_mem0(**kw) -> Mem0Store:
+        return Mem0Store(stores_dir, llm=get_mem0_llm(args.mem0_model or args.model, args.cache_dir),
+                            embedder=get_embedder(args.embed_model), **kw)
     factories = {
         "naive_rag": lambda: NaiveRAGStore(stores_dir, chunk_size=args.chunk_size),
         "structured_mem": lambda: StructuredMemoryStore(stores_dir, llm=llm, chunk_size=args.chunk_size),
@@ -263,6 +274,8 @@ def main() -> None:
         "memoryos_no_lpm": lambda: make_mos(use_lpm=False),
         "memoryos_no_stm": lambda: make_mos(use_stm=False),
         "memoryos_mtm_only": lambda: make_mos(use_stm=False, use_lpm=False),
+        "mem0": lambda: make_mem0(),
+        "mem0g": lambda: make_mem0(graph=True),
     }
     stores = {m: factories[m]() for m in (x.strip() for x in args.methods.split(",")) if m}
     agent = None

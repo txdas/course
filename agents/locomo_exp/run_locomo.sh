@@ -12,7 +12,7 @@ export ZHIPUAI_API_KEY="18c45b6fcd1d48c495ee92a685b8563d.JbCOncrlyIaUWzwo"
 model=qwen3.5:4b
 dataset=data/locomo10.json
 # methods=naive_rag,structured_mem,hybrid_rag,hybrid_rerank,extractive_mem,tree_mem,agent_tree,full_context,oracle_evidence
-methods=naive_rag,hybrid_rag,full_context,memoryos,memoryos_no_lpm,memoryos_mtm_only
+methods=naive_rag,hybrid_rag,full_context,memoryos,memoryos_no_lpm,memoryos_mtm_only,mem0,mem0g
 mkdir -p outputs/$model
 
 # python run_exp.py --data $dataset --split dev --methods extractive_mem --dry-run
@@ -21,6 +21,7 @@ mkdir -p outputs/$model
 # python train_manager.py --data $dataset --model Qwen/Qwen2.5-0.5B-Instruct --out outputs/mgr_rl_v1
 # python memoryos_demo.py --data $dataset --sessions 4 --model gemma4:e2b
 # python run_exp.py --data $dataset --split dev --methods memoryos --dry-run
+# python mem0_demo.py --data $dataset --sessions 3 --model $model
 
 # python eval_retrieval.py --data data/locomo10.json
 

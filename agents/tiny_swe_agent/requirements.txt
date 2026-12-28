@@ -1,0 +1,7 @@
+openai>=1.0
+# 仅 SWE-bench 批量运行需要：
+datasets
+# 仅评测需要：
+swebench
+# 仅演示/测试需要：
+pytest
