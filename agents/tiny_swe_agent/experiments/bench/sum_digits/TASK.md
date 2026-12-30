@@ -1,0 +1,1 @@
+`digits.sum_digits` 对负数返回 0，`test_digits.py` 有测试失败。请修复源码，不要修改测试文件，修复并用 pytest 验证后提交。

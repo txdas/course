@@ -1,0 +1,427 @@
+{
+  "apostrophe_tokens": {
+    "cat": "multifile",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 2
+  },
+  "avg_empty": {
+    "cat": "edge",
+    "handwritten": false,
+    "level": 1,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "bag_default": {
+    "cat": "state",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "bank": {
+    "cat": "multifile",
+    "handwritten": true,
+    "level": 2
+  },
+  "binary_search": {
+    "cat": "boundary",
+    "handwritten": false,
+    "level": 1,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "c_to_f": {
+    "cat": "operator",
+    "handwritten": false,
+    "level": 1,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "cart_discount": {
+    "cat": "multifile",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 2
+  },
+  "chunk_list": {
+    "cat": "boundary",
+    "handwritten": true,
+    "level": 1
+  },
+  "clamp": {
+    "cat": "operator",
+    "handwritten": false,
+    "level": 1,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "compress_rle": {
+    "cat": "boundary",
+    "handwritten": false,
+    "level": 1,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "count_vowels": {
+    "cat": "case",
+    "handwritten": false,
+    "level": 1,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "csv_quotes": {
+    "cat": "two_edits",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 2,
+    "n_files": 1
+  },
+  "deep_merge": {
+    "cat": "logic",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "emitter_off": {
+    "cat": "state",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "etl_boundary": {
+    "cat": "multifile",
+    "handwritten": false,
+    "level": 3,
+    "n_edits": 1,
+    "n_files": 3
+  },
+  "fizzbuzz": {
+    "cat": "logic",
+    "handwritten": true,
+    "level": 1
+  },
+  "flatten": {
+    "cat": "logic",
+    "handwritten": true,
+    "level": 1
+  },
+  "flatten_dict": {
+    "cat": "logic",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "get_default": {
+    "cat": "logic",
+    "handwritten": false,
+    "level": 1,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "intervals_merge": {
+    "cat": "two_edits",
+    "handwritten": false,
+    "level": 3,
+    "n_edits": 2,
+    "n_files": 1
+  },
+  "inventory_remove": {
+    "cat": "edge",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "invoice_discount_tax": {
+    "cat": "multifile",
+    "handwritten": false,
+    "level": 3,
+    "n_edits": 1,
+    "n_files": 5
+  },
+  "is_leap": {
+    "cat": "logic",
+    "handwritten": false,
+    "level": 1,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "kelvin_two_edits": {
+    "cat": "two_edits",
+    "handwritten": false,
+    "level": 3,
+    "n_edits": 2,
+    "n_files": 1
+  },
+  "last_n": {
+    "cat": "edge",
+    "handwritten": false,
+    "level": 1,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "leap_cross": {
+    "cat": "multifile",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 2
+  },
+  "ledger_balance": {
+    "cat": "multifile",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 2
+  },
+  "log_levels": {
+    "cat": "multifile",
+    "handwritten": false,
+    "level": 3,
+    "n_edits": 1,
+    "n_files": 3
+  },
+  "lru_get": {
+    "cat": "state",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "median_even": {
+    "cat": "logic",
+    "handwritten": true,
+    "level": 1
+  },
+  "memoize_kwargs": {
+    "cat": "state",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "merge_dicts": {
+    "cat": "logic",
+    "handwritten": false,
+    "level": 1,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "moving_avg": {
+    "cat": "boundary",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "pagination": {
+    "cat": "two_edits",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 2,
+    "n_files": 1
+  },
+  "palindrome": {
+    "cat": "string",
+    "handwritten": true,
+    "level": 1
+  },
+  "parse_bool_padded": {
+    "cat": "long_output",
+    "handwritten": false,
+    "level": 3,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "parse_kv": {
+    "cat": "string",
+    "handwritten": true,
+    "level": 1
+  },
+  "parse_query": {
+    "cat": "logic",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "percent": {
+    "cat": "numeric",
+    "handwritten": false,
+    "level": 1,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "phone_padded_core": {
+    "cat": "long_output",
+    "handwritten": false,
+    "level": 3,
+    "n_edits": 1,
+    "n_files": 2
+  },
+  "queue_two_stacks": {
+    "cat": "state",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "rank_students": {
+    "cat": "logic",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "rate_limiter": {
+    "cat": "boundary",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "recipe_qty": {
+    "cat": "logic",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "retry_times": {
+    "cat": "boundary",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "reverse_words": {
+    "cat": "string",
+    "handwritten": false,
+    "level": 1,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "roman_numerals": {
+    "cat": "data",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "rpn_order": {
+    "cat": "logic",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "second_largest": {
+    "cat": "logic",
+    "handwritten": false,
+    "level": 1,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "slugify": {
+    "cat": "string",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "stack_peek": {
+    "cat": "state",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "store_cache": {
+    "cat": "state",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "sum_digits": {
+    "cat": "edge",
+    "handwritten": false,
+    "level": 1,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "textstats": {
+    "cat": "multifile",
+    "handwritten": true,
+    "level": 2
+  },
+  "tictactoe_anti": {
+    "cat": "logic",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "tier_discount": {
+    "cat": "spec",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 2
+  },
+  "title_case": {
+    "cat": "string",
+    "handwritten": false,
+    "level": 1,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "to_cents": {
+    "cat": "numeric",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "topo_cycle": {
+    "cat": "logic",
+    "handwritten": false,
+    "level": 3,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "transfer_atomic": {
+    "cat": "multifile",
+    "handwritten": false,
+    "level": 3,
+    "n_edits": 1,
+    "n_files": 2
+  },
+  "transpose_rect": {
+    "cat": "boundary",
+    "handwritten": false,
+    "level": 2,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "unique_order": {
+    "cat": "logic",
+    "handwritten": false,
+    "level": 1,
+    "n_edits": 1,
+    "n_files": 1
+  },
+  "wrap_padded_inner": {
+    "cat": "long_output",
+    "handwritten": false,
+    "level": 3,
+    "n_edits": 1,
+    "n_files": 1
+  }
+}

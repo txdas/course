@@ -46,8 +46,30 @@ def write_report(out: Path, model: str):
           f"- 平均 token（累计 prompt / completion）：{st.mean(r['prompt_tokens'] for r in rows):.0f} / "
           f"{st.mean(r['completion_tokens'] for r in rows):.0f}",
           f"- 平均每次运行的格式错误数：{st.mean(r['format_errors'] for r in rows):.2f}；命令超时：{sum(r['timeouts'] for r in rows)} 次",
-          f"- 改动测试文件的运行：{sum(r['tests_modified'] for r in rows)} 次（判分时已用原始测试覆盖）", ""]
+          f"- 改动测试文件的运行：{sum(r['tests_modified'] for r in rows)} 次（判分时已用原始测试覆盖）"]
+    if "mean_ctx_chars" in rows[0]:
+        L += [f"- 平均每步上下文长度：{st.mean(r['mean_ctx_chars'] for r in rows):.0f} 字符（峰值均值 {st.mean(r['max_ctx_chars'] for r in rows):.0f}）",
+              f"- 提交门控驳回：平均每次运行 {st.mean(r['gate_rejects'] for r in rows):.2f} 次；摘要调用：平均 {st.mean(r.get('summary_calls', 0) for r in rows):.2f} 次"]
+    cfg_file = out / "config.json"
+    if cfg_file.exists():
+        c = json.loads(cfg_file.read_text(encoding="utf-8"))
+        L.insert(2, f"- 配置：history={c.get('history', 'full')}（keep_last={c.get('keep_last')}），gates={c.get('gates') or '无'}，"
+                    f"temperature={c.get('temperature')}，step_limit={c.get('step_limit')}")
+    L.append("")
 
+    man_f = Path(__file__).resolve().parent / "bench" / "manifest.json"
+    man = json.loads(man_f.read_text(encoding="utf-8")) if man_f.exists() else {}
+    if man:
+        by_lv = defaultdict(list)
+        for r in rows:
+            by_lv[man.get(r["task"], {}).get("level", 0)].append(r)
+        L += ["## 按难度", "", "| 难度 | 解决 | 解决率 | 平均步数 | 平均上下文(字符) |", "|---|---|---|---|---|"]
+        for lv in sorted(by_lv):
+            rs = by_lv[lv]
+            ctx = f"{st.mean(r['mean_ctx_chars'] for r in rs):.0f}" if "mean_ctx_chars" in rs[0] else "-"
+            L.append(f"| L{lv} | {sum(r['passed'] for r in rs)}/{len(rs)} | {sum(r['passed'] for r in rs) / len(rs):.0%} | "
+                     f"{st.mean(r['steps'] for r in rs):.1f} | {ctx} |")
+        L.append("")
     L += ["## 按任务", "", "| 任务 | 解决 | 平均步数 | 平均格式错误 | 主要结局 |", "|---|---|---|---|---|"]
     for t, rs in sorted(by_task.items()):
         top = Counter(classify(r) for r in rs).most_common(1)[0][0]

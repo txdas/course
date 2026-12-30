@@ -23,7 +23,9 @@ def init_git_baseline(path: str):
     if (Path(path) / ".git").exists():
         return
     cmds = (
-        "git init -q && git add -A && "
+        "git init -q && "
+        "printf '__pycache__/\\n*.pyc\\n.pytest_cache/\\n' >> .git/info/exclude && "  # 噪声文件不进 diff
+        "git add -A && "
         "git -c user.name=tsa -c user.email=tsa@example.com commit -qm baseline"
     )
     subprocess.run(["bash", "-c", cmds], cwd=path, capture_output=True)

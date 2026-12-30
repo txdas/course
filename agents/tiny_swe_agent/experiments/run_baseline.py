@@ -34,9 +34,34 @@ BENCH = ROOT / "bench"
 IGNORE = shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache", "TASK.md")
 
 
-def list_tasks(selected: list[str] | None = None) -> list[str]:
+def load_manifest() -> dict:
+    f = BENCH / "manifest.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+
+
+def list_tasks(selected: list[str] | None = None, levels: list[int] | None = None,
+               sample: int | None = None, seed: int = 0) -> list[str]:
+    """按名称/难度筛选；sample=N 时按难度分层随机抽样（固定 seed，保证不同配置用同一批题）。"""
+    import random
+    man = load_manifest()
     tasks = sorted(p.name for p in BENCH.iterdir() if (p / "TASK.md").exists())
-    return [t for t in tasks if not selected or t in selected]
+    tasks = [t for t in tasks if (not selected or t in selected)
+             and (not levels or man.get(t, {}).get("level") in levels)]
+    if sample and sample < len(tasks):
+        rng = random.Random(seed)
+        by_lv: dict = {}
+        for t in tasks:
+            by_lv.setdefault(man.get(t, {}).get("level", 0), []).append(t)
+        for v in by_lv.values():
+            rng.shuffle(v)
+        picked, i = [], 0
+        while len(picked) < sample:  # 各难度轮流取，保持比例大致均衡
+            for lv in sorted(by_lv):
+                if i < len(by_lv[lv]) and len(picked) < sample:
+                    picked.append(by_lv[lv][i])
+            i += 1
+        tasks = sorted(picked)
+    return tasks
 
 
 def python_env() -> dict:
@@ -76,14 +101,17 @@ def selfcheck(tasks: list[str]) -> bool:
     for t in tasks:
         tmp = Path(tempfile.mkdtemp(prefix="tsa-chk-")) / "w"
         shutil.copytree(BENCH / t, tmp, ignore=IGNORE)
-        before, _ = run_pytest(str(tmp))
+        before, btail = run_pytest(str(tmp))
         for fx in fixes[t]:
             f = tmp / fx["file"]
             txt = f.read_text(encoding="utf-8")
-            assert fx["old"] in txt, f"{t}: 参考修复的 old 片段未找到"
+            assert txt.count(fx["old"]) == 1, f"{t}: 参考修复的 old 片段匹配 {txt.count(fx['old'])} 次（必须恰好 1 次）"
             f.write_text(txt.replace(fx["old"], fx["new"], 1), encoding="utf-8")
         after, tail = run_pytest(str(tmp))
-        good = (not before) and after
+        behavioral = "during collection" not in btail  # 修复前应是断言/运行时失败，不能是导入或语法错误
+        good = (not before) and after and behavioral
+        if not behavioral:
+            print(f"      {t}: 修复前是收集阶段错误，不是行为性失败")
         ok_all &= good
         print(f"[{'OK' if good else 'BAD'}] {t:12s} 修复前通过={before}  修复后通过={after}")
         if not good:
@@ -144,8 +172,10 @@ def run_one(task: str, rep: int, args, out: Path) -> dict:
     )
     env = LocalEnvironment(cwd=str(work), timeout=args.timeout, env=python_env())
     traj = out / task / f"rep{rep}.traj.json"
-    agent = Agent(model, env, AgentConfig(step_limit=args.step_limit, max_output_chars=args.max_output_chars,
-                                          verbose=args.verbose), str(traj))
+    cfg = AgentConfig(step_limit=args.step_limit, max_output_chars=args.max_output_chars, verbose=args.verbose,
+                      history=args.history, history_keep_last=args.keep_last, history_chunk=args.history_chunk,
+                      gates=args.gates, gate_max_rejects=args.gate_max_rejects, test_command=args.test_command)
+    agent = Agent(model, env, cfg, str(traj))
     rec = {"task": task, "rep": rep}
     t0 = time.time()
     try:
@@ -164,6 +194,10 @@ def run_one(task: str, rep: int, args, out: Path) -> dict:
         format_errors=sum(u.startswith("Format error") for u in users),
         timeouts=sum(u.startswith("The command timed out") for u in users),
         patch_chars=len(patch),
+        gate_rejects=agent.gates.rejects,
+        mean_ctx_chars=round(sum(agent.ctx_chars) / max(1, len(agent.ctx_chars))),
+        max_ctx_chars=max(agent.ctx_chars, default=0),
+        summary_calls=getattr(agent.history, "summary_calls", 0),
     )
     (out / task).mkdir(parents=True, exist_ok=True)
     (out / task / f"rep{rep}.patch").write_text(patch, encoding="utf-8")
@@ -171,38 +205,9 @@ def run_one(task: str, rep: int, args, out: Path) -> dict:
     return rec
 
 
-def main(argv=None):
-    p = argparse.ArgumentParser()
-    p.add_argument("-m", "--model", default="gemma4:e2b")
-    p.add_argument("--base-url", default=os.getenv("OPENAI_BASE_URL", "http://localhost:11434/v1"))
-    p.add_argument("--api-key", default=None)
-    p.add_argument("--temperature", type=float, default=0.0)
-    p.add_argument("--max-tokens", type=int, default=4096, help="含思考内容；太小会导致回复为空")
-    p.add_argument("--extra-body", default=None, help='JSON，如 \'{"reasoning_effort":"none"}\' 关闭思考')
-    p.add_argument("--tasks", nargs="*", default=None)
-    p.add_argument("--repeats", type=int, default=1)
-    p.add_argument("--step-limit", type=int, default=30)
-    p.add_argument("--timeout", type=int, default=60)
-    p.add_argument("--max-output-chars", type=int, default=4000, help="小模型上下文有限，默认比通用值更短")
-    p.add_argument("-o", "--output", default=None)
-    p.add_argument("--verbose", action="store_true", help="打印每一步")
-    p.add_argument("--selfcheck", action="store_true")
-    p.add_argument("--skip-preflight", action="store_true")
-    args = p.parse_args(argv)
-
-    tasks = list_tasks(args.tasks)
-    if args.selfcheck:
-        raise SystemExit(0 if selfcheck(tasks) else 1)
-
-    out = Path(args.output or f"runs/baseline_{re.sub(r'[^A-Za-z0-9._-]', '-', args.model)}")
+def execute_runs(args, tasks: list[str], out: Path):
+    """跑 tasks × repeats，结果追加到 out/results.jsonl，支持断点续跑。sweep.py 会复用它。"""
     out.mkdir(parents=True, exist_ok=True)
-    (out / "config.json").write_text(json.dumps(vars(args), indent=2, ensure_ascii=False), encoding="utf-8")
-
-    if not args.skip_preflight:
-        preflight(args, OpenAIChatModel(args.model, base_url=args.base_url, api_key=args.api_key,
-                                        temperature=args.temperature, max_tokens=args.max_tokens,
-                                        extra_body=json.loads(args.extra_body) if args.extra_body else None))
-
     results_file = out / "results.jsonl"
     done = set()
     if results_file.exists():  # 断点续跑
@@ -223,6 +228,50 @@ def main(argv=None):
             print(f"[{k}/{total}] {mark} {t:12s} rep{rep} {rec['exit_status']:<14s} "
                   f"steps={rec['steps']:<3d} fmt_err={rec['format_errors']} {rec['seconds']}s")
 
+
+def main(argv=None):
+    p = argparse.ArgumentParser()
+    p.add_argument("-m", "--model", default="gemma4:e2b")
+    p.add_argument("--base-url", default=os.getenv("OPENAI_BASE_URL", "http://localhost:11434/v1"))
+    p.add_argument("--api-key", default=None)
+    p.add_argument("--temperature", type=float, default=0.0)
+    p.add_argument("--max-tokens", type=int, default=4096, help="含思考内容；太小会导致回复为空")
+    p.add_argument("--extra-body", default=None, help='JSON，如 \'{"reasoning_effort":"none"}\' 关闭思考')
+    p.add_argument("--tasks", nargs="*", default=None)
+    p.add_argument("--levels", type=int, nargs="*", default=None, help="只跑指定难度，如 --levels 2 3")
+    p.add_argument("--sample", type=int, default=None, help="按难度分层抽样 N 题（固定 --seed）")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--repeats", type=int, default=1)
+    p.add_argument("--step-limit", type=int, default=30)
+    p.add_argument("--timeout", type=int, default=60)
+    p.add_argument("--max-output-chars", type=int, default=4000, help="小模型上下文有限，默认比通用值更短")
+    p.add_argument("-o", "--output", default=None)
+    p.add_argument("--verbose", action="store_true", help="打印每一步")
+    # harness 组件
+    p.add_argument("--history", choices=["full", "window", "mask", "summary"], default="full", help="历史策略")
+    p.add_argument("--keep-last", type=int, default=6, help="历史策略保留的最近步数")
+    p.add_argument("--history-chunk", type=int, default=4, help="summary：积累多少步旧内容压缩一次")
+    p.add_argument("--gates", default="", help="提交门控，逗号分隔：nonempty,ran_tests,harness_tests")
+    p.add_argument("--gate-max-rejects", type=int, default=3)
+    p.add_argument("--test-command", default="python -m pytest -q", help="harness_tests 门控使用的测试命令")
+    p.add_argument("--selfcheck", action="store_true")
+    p.add_argument("--skip-preflight", action="store_true")
+    args = p.parse_args(argv)
+
+    tasks = list_tasks(args.tasks, args.levels, args.sample, args.seed)
+    if args.selfcheck:
+        raise SystemExit(0 if selfcheck(tasks) else 1)
+
+    out = Path(args.output or f"runs/baseline_{re.sub(r'[^A-Za-z0-9._-]', '-', args.model)}")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "config.json").write_text(json.dumps(vars(args), indent=2, ensure_ascii=False), encoding="utf-8")
+
+    if not args.skip_preflight:
+        preflight(args, OpenAIChatModel(args.model, base_url=args.base_url, api_key=args.api_key,
+                                        temperature=args.temperature, max_tokens=args.max_tokens,
+                                        extra_body=json.loads(args.extra_body) if args.extra_body else None))
+
+    execute_runs(args, tasks, out)
     write_report(out, args.model)
     print(f"\n报告: {out/'report.md'}")
 

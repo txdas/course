@@ -17,6 +17,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from . import prompts
+from .gates import make_gates
+from .history import make_history
 
 
 # ---------- 异常即控制流 ----------
@@ -30,6 +32,10 @@ class FormatError(NonTerminatingException):
 
 class CommandRejected(NonTerminatingException):
     pass
+
+
+class SubmissionRejected(NonTerminatingException):
+    """提交门控驳回：反馈给模型，让它继续工作。"""
 
 
 class TerminatingException(Exception):
@@ -50,6 +56,13 @@ class AgentConfig:
     max_output_chars: int = 8000  # 单条 observation 的最大长度，超出则中间截断
     confirm: bool = False  # True 时每条命令执行前需要人工确认
     verbose: bool = True
+    # --- harness 组件 ---
+    history: str = "full"  # full | window | mask | summary
+    history_keep_last: int = 6  # window/mask/summary 保留的最近步数
+    history_chunk: int = 4  # summary：每积累多少步旧内容就压缩一次
+    gates: str = ""  # 逗号分隔：nonempty,ran_tests,harness_tests；空表示不启用
+    gate_max_rejects: int = 3  # 驳回次数上限，超过后放行（防死锁）
+    test_command: str = "python -m pytest -q"  # harness_tests 门控使用
 
 
 _BASH_BLOCK = re.compile(r"```bash\s*\n(.*?)\n\s*```", re.DOTALL)
@@ -65,6 +78,9 @@ class Agent:
         self.n_steps = 0
         self.exit_status = ""
         self.submission = ""
+        self.history = make_history(self.config.history, self.config.history_keep_last, self.config.history_chunk)
+        self.gates = make_gates(self.config.gates, self.config.test_command, self.config.gate_max_rejects)
+        self.ctx_chars: list[int] = []  # 每步实际发给模型的上下文字符数，用于分析历史策略
 
     # ---------- 小工具 ----------
     def log(self, *args):
@@ -112,7 +128,9 @@ class Agent:
     def query(self) -> dict:
         if self.config.step_limit and self.n_steps >= self.config.step_limit:
             raise LimitsExceeded(f"step limit {self.config.step_limit} reached")
-        response = self.model.query(self.messages)
+        view = self.history.view(self.messages, self.model)  # 只改变发送视图，self.messages 保持完整
+        self.ctx_chars.append(sum(len(m["content"]) for m in view))
+        response = self.model.query(view)
         self.n_steps += 1
         self.add_message("assistant", response["content"])
         self.log(f"\n===== step {self.n_steps} =====\n{response['content']}")
@@ -147,7 +165,12 @@ class Agent:
         # 哨兵之后的内容就是最终提交物（通常是 patch）。
         lines = result["output"].lstrip().splitlines()
         if lines and lines[0].strip() == prompts.SUBMIT_SENTINEL:
+            feedback = self.gates.check(self)  # 提交门控：不合格则驳回，循环继续
+            if feedback:
+                raise SubmissionRejected(feedback)
             raise Submitted("\n".join(lines[1:]))
+
+        self.gates.on_command(self, command, result)  # 让门控收集证据（例如是否跑过测试）
 
         self.add_message(
             "user",
@@ -182,6 +205,8 @@ class Agent:
                 "n_steps": self.n_steps,
                 "model": getattr(self.model, "model_name", ""),
                 "model_stats": getattr(self.model, "stats", {}),
+                "gate_rejects": self.gates.rejects,
+                "context_chars": self.ctx_chars,
                 "config": asdict(self.config),
             },
             "messages": self.messages,

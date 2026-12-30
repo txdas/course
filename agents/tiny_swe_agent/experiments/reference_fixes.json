@@ -1,13 +1,468 @@
 {
-  "median_even": [{"file": "calc.py", "old": "    return s[n // 2]   # BUG: 偶数个元素时应取中间两个数的平均", "new": "    return (s[n // 2 - 1] + s[n // 2]) / 2"}],
-  "chunk_list": [{"file": "listutil.py", "old": "range(0, len(lst) - n + 1, n)", "new": "range(0, len(lst), n)"}],
-  "palindrome": [{"file": "text.py", "old": "[c for c in s if c.isalnum()]", "new": "[c.lower() for c in s if c.isalnum()]"}],
-  "parse_kv": [{"file": "config.py", "old": "line.split(\"=\")", "new": "line.split(\"=\", 1)"}],
-  "fizzbuzz": [{"file": "fb.py", "old": "        if i % 3 == 0:\n            out.append(\"Fizz\")\n        elif i % 5 == 0:\n            out.append(\"Buzz\")\n        elif i % 15 == 0:\n            out.append(\"FizzBuzz\")\n", "new": "        if i % 15 == 0:\n            out.append(\"FizzBuzz\")\n        elif i % 3 == 0:\n            out.append(\"Fizz\")\n        elif i % 5 == 0:\n            out.append(\"Buzz\")\n"}],
-  "flatten": [{"file": "nest.py", "old": "            out.extend(x)", "new": "            out.extend(flatten(x))"}],
-  "textstats": [
-    {"file": "textstats/tokenize.py", "old": "def words(text):", "new": "import re\n\n\ndef words(text):"},
-    {"file": "textstats/tokenize.py", "old": "    return text.split()", "new": "    return re.findall(r\"[a-z0-9']+\", text.lower())"}
+  "median_even": [
+    {
+      "file": "calc.py",
+      "old": "    return s[n // 2]   # BUG: 偶数个元素时应取中间两个数的平均",
+      "new": "    return (s[n // 2 - 1] + s[n // 2]) / 2"
+    }
   ],
-  "bank": [{"file": "account.py", "old": "        self.withdraw(amount)\n", "new": "        self.withdraw(amount)\n        other.deposit(amount)\n"}]
+  "chunk_list": [
+    {
+      "file": "listutil.py",
+      "old": "range(0, len(lst) - n + 1, n)",
+      "new": "range(0, len(lst), n)"
+    }
+  ],
+  "palindrome": [
+    {
+      "file": "text.py",
+      "old": "[c for c in s if c.isalnum()]",
+      "new": "[c.lower() for c in s if c.isalnum()]"
+    }
+  ],
+  "parse_kv": [
+    {
+      "file": "config.py",
+      "old": "line.split(\"=\")",
+      "new": "line.split(\"=\", 1)"
+    }
+  ],
+  "fizzbuzz": [
+    {
+      "file": "fb.py",
+      "old": "        if i % 3 == 0:\n            out.append(\"Fizz\")\n        elif i % 5 == 0:\n            out.append(\"Buzz\")\n        elif i % 15 == 0:\n            out.append(\"FizzBuzz\")\n",
+      "new": "        if i % 15 == 0:\n            out.append(\"FizzBuzz\")\n        elif i % 3 == 0:\n            out.append(\"Fizz\")\n        elif i % 5 == 0:\n            out.append(\"Buzz\")\n"
+    }
+  ],
+  "flatten": [
+    {
+      "file": "nest.py",
+      "old": "            out.extend(x)",
+      "new": "            out.extend(flatten(x))"
+    }
+  ],
+  "textstats": [
+    {
+      "file": "textstats/tokenize.py",
+      "old": "def words(text):",
+      "new": "import re\n\n\ndef words(text):"
+    },
+    {
+      "file": "textstats/tokenize.py",
+      "old": "    return text.split()",
+      "new": "    return re.findall(r\"[a-z0-9']+\", text.lower())"
+    }
+  ],
+  "bank": [
+    {
+      "file": "account.py",
+      "old": "        self.withdraw(amount)\n",
+      "new": "        self.withdraw(amount)\n        other.deposit(amount)\n"
+    }
+  ],
+  "clamp": [
+    {
+      "file": "mathutil.py",
+      "old": "return min(lo, max(x, hi))",
+      "new": "return max(lo, min(x, hi))"
+    }
+  ],
+  "count_vowels": [
+    {
+      "file": "strutil.py",
+      "old": "if c in \"aeiou\"",
+      "new": "if c.lower() in \"aeiou\""
+    }
+  ],
+  "second_largest": [
+    {
+      "file": "ranking.py",
+      "old": "return sorted(nums)[1]",
+      "new": "return sorted(set(nums), reverse=True)[1]"
+    }
+  ],
+  "avg_empty": [
+    {
+      "file": "stats.py",
+      "old": "    return sum(nums) / len(nums)",
+      "new": "    if not nums:\n        return 0.0\n    return sum(nums) / len(nums)"
+    }
+  ],
+  "c_to_f": [
+    {
+      "file": "temp.py",
+      "old": "c * 9 / 5 - 32",
+      "new": "c * 9 / 5 + 32"
+    }
+  ],
+  "is_leap": [
+    {
+      "file": "cal.py",
+      "old": "return year % 4 == 0 and year % 100 != 0",
+      "new": "return (year % 4 == 0 and year % 100 != 0) or year % 400 == 0"
+    }
+  ],
+  "reverse_words": [
+    {
+      "file": "textutil.py",
+      "old": "return s[::-1]",
+      "new": "return \" \".join(s.split()[::-1])"
+    }
+  ],
+  "unique_order": [
+    {
+      "file": "dedupe.py",
+      "old": "return list(set(items))",
+      "new": "return list(dict.fromkeys(items))"
+    }
+  ],
+  "last_n": [
+    {
+      "file": "listutil.py",
+      "old": "return lst[-n:]",
+      "new": "return lst[max(len(lst) - n, 0):] if n > 0 else []"
+    }
+  ],
+  "title_case": [
+    {
+      "file": "fmt.py",
+      "old": "return s.capitalize()",
+      "new": "return \" \".join(w.capitalize() for w in s.split())"
+    }
+  ],
+  "percent": [
+    {
+      "file": "ratio.py",
+      "old": "return part // total * 100",
+      "new": "return round(part / total * 100, 1)"
+    }
+  ],
+  "sum_digits": [
+    {
+      "file": "digits.py",
+      "old": "    total = 0\n    while n > 0:",
+      "new": "    n = abs(n)\n    total = 0\n    while n > 0:"
+    }
+  ],
+  "merge_dicts": [
+    {
+      "file": "dictutil.py",
+      "old": "return {**b, **a}",
+      "new": "return {**a, **b}"
+    }
+  ],
+  "binary_search": [
+    {
+      "file": "search.py",
+      "old": "while lo < hi:",
+      "new": "while lo <= hi:"
+    }
+  ],
+  "compress_rle": [
+    {
+      "file": "rle.py",
+      "old": "    return \"\".join(out)",
+      "new": "    out.append(f\"{cur}{n}\")\n    return \"\".join(out)"
+    }
+  ],
+  "get_default": [
+    {
+      "file": "lookup.py",
+      "old": "return d.get(key) or default",
+      "new": "return d.get(key, default)"
+    }
+  ],
+  "stack_peek": [
+    {
+      "file": "stack.py",
+      "old": "raise IndexError(\"peek from empty stack\")\n        return self.items.pop()",
+      "new": "raise IndexError(\"peek from empty stack\")\n        return self.items[-1]"
+    }
+  ],
+  "bag_default": [
+    {
+      "file": "bag.py",
+      "old": "    def __init__(self, items=[]):\n        self.items = items\n",
+      "new": "    def __init__(self, items=None):\n        self.items = list(items) if items is not None else []\n"
+    }
+  ],
+  "cart_discount": [
+    {
+      "file": "cart.py",
+      "old": "return self.subtotal() * discount",
+      "new": "return self.subtotal() * (1 - discount)"
+    }
+  ],
+  "queue_two_stacks": [
+    {
+      "file": "queue2.py",
+      "old": "        while self._in:\n            self._out.append(self._in.pop())\n",
+      "new": "        if not self._out:\n            while self._in:\n                self._out.append(self._in.pop())\n"
+    }
+  ],
+  "ledger_balance": [
+    {
+      "file": "ledger.py",
+      "old": "        else:\n            total += e.amount",
+      "new": "        else:\n            total -= e.amount"
+    }
+  ],
+  "lru_get": [
+    {
+      "file": "lru.py",
+      "old": "        return self.data[key]\n\n    def put",
+      "new": "        self.data.move_to_end(key)\n        return self.data[key]\n\n    def put"
+    }
+  ],
+  "leap_cross": [
+    {
+      "file": "leap.py",
+      "old": "return year % 4 == 0 and year % 100 != 0",
+      "new": "return (year % 4 == 0 and year % 100 != 0) or year % 400 == 0"
+    }
+  ],
+  "inventory_remove": [
+    {
+      "file": "inventory.py",
+      "old": "        self.stock[item] = self.stock.get(item, 0) - qty\n        return self.stock[item]",
+      "new": "        have = self.stock.get(item, 0)\n        if qty > have:\n            raise ValueError(\"insufficient stock\")\n        self.stock[item] = have - qty\n        return self.stock[item]"
+    }
+  ],
+  "transpose_rect": [
+    {
+      "file": "matrix.py",
+      "old": "range(len(m))",
+      "new": "range(len(m[0]))"
+    }
+  ],
+  "apostrophe_tokens": [
+    {
+      "file": "tokenizer.py",
+      "old": "r\"[a-z]+\"",
+      "new": "r\"[a-z]+(?:'[a-z]+)?\""
+    }
+  ],
+  "rate_limiter": [
+    {
+      "file": "rate.py",
+      "old": "now - t <= self.window",
+      "new": "now - t < self.window"
+    }
+  ],
+  "pagination": [
+    {
+      "file": "page.py",
+      "old": "start = page * size",
+      "new": "start = (page - 1) * size"
+    },
+    {
+      "file": "page.py",
+      "old": "return n_items // size",
+      "new": "return -(-n_items // size)"
+    }
+  ],
+  "roman_numerals": [
+    {
+      "file": "roman.py",
+      "old": "(1000, \"M\"), (500, \"D\"),",
+      "new": "(1000, \"M\"), (900, \"CM\"), (500, \"D\"),"
+    }
+  ],
+  "emitter_off": [
+    {
+      "file": "events.py",
+      "old": "        self.handlers[event] = []",
+      "new": "        if fn in self.handlers.get(event, []):\n            self.handlers[event].remove(fn)"
+    }
+  ],
+  "deep_merge": [
+    {
+      "file": "config.py",
+      "old": "        result[k] = v",
+      "new": "        if isinstance(v, dict) and isinstance(result.get(k), dict):\n            result[k] = deep_merge(result[k], v)\n        else:\n            result[k] = v"
+    }
+  ],
+  "rpn_order": [
+    {
+      "file": "rpn.py",
+      "old": "            a = stack.pop()\n            b = stack.pop()\n",
+      "new": "            b = stack.pop()\n            a = stack.pop()\n"
+    }
+  ],
+  "slugify": [
+    {
+      "file": "slug.py",
+      "old": "    s = re.sub(r\"[^A-Za-z0-9]\", \"-\", text)\n    return s.lower()",
+      "new": "    s = re.sub(r\"[^A-Za-z0-9]+\", \"-\", text)\n    return s.strip(\"-\").lower()"
+    }
+  ],
+  "rank_students": [
+    {
+      "file": "sortutil.py",
+      "old": "key=lambda s: (s[\"grade\"], s[\"name\"]), reverse=True)",
+      "new": "key=lambda s: (-s[\"grade\"], s[\"name\"]))"
+    }
+  ],
+  "moving_avg": [
+    {
+      "file": "stats2.py",
+      "old": "range(len(nums) - w)",
+      "new": "range(len(nums) - w + 1)"
+    }
+  ],
+  "flatten_dict": [
+    {
+      "file": "flat.py",
+      "old": "flatten_dict(v, k)",
+      "new": "flatten_dict(v, key)"
+    }
+  ],
+  "retry_times": [
+    {
+      "file": "retry.py",
+      "old": "for _ in range(times - 1):",
+      "new": "for _ in range(times):"
+    }
+  ],
+  "parse_query": [
+    {
+      "file": "query.py",
+      "old": "        out[k] = [v]",
+      "new": "        out.setdefault(k, []).append(v)"
+    }
+  ],
+  "recipe_qty": [
+    {
+      "file": "recipe.py",
+      "old": "for p in parts[:1]:",
+      "new": "for p in parts:"
+    }
+  ],
+  "store_cache": [
+    {
+      "file": "store.py",
+      "old": "    def set(self, key, value):\n        self._data[key] = value\n",
+      "new": "    def set(self, key, value):\n        self._data[key] = value\n        self._keys_cache = None\n"
+    }
+  ],
+  "csv_quotes": [
+    {
+      "file": "csvparse.py",
+      "old": "def parse_csv(text):",
+      "new": "import csv\n\n\ndef parse_csv(text):"
+    },
+    {
+      "file": "csvparse.py",
+      "old": "return [line.split(\",\") for line in text.splitlines()]",
+      "new": "return list(csv.reader(text.splitlines()))"
+    }
+  ],
+  "tier_discount": [
+    {
+      "file": "pricing.py",
+      "old": "    if amount >= 100:\n        return 0.9\n    elif amount >= 500:\n        return 0.8\n    elif amount >= 1000:\n        return 0.7\n    return 1.0",
+      "new": "    if amount >= 1000:\n        return 0.7\n    elif amount >= 500:\n        return 0.8\n    elif amount >= 100:\n        return 0.9\n    return 1.0"
+    }
+  ],
+  "to_cents": [
+    {
+      "file": "money.py",
+      "old": "return int(price * 100)",
+      "new": "return round(price * 100)"
+    }
+  ],
+  "tictactoe_anti": [
+    {
+      "file": "ttt.py",
+      "old": "anti = [self.cells[i][i] for i in range(3)]",
+      "new": "anti = [self.cells[i][2 - i] for i in range(3)]"
+    }
+  ],
+  "memoize_kwargs": [
+    {
+      "file": "memo.py",
+      "old": "        key = args",
+      "new": "        key = (args, tuple(sorted(kwargs.items())))"
+    }
+  ],
+  "invoice_discount_tax": [
+    {
+      "file": "billing/pricing.py",
+      "old": "    subtotal = sum(l.amount for l in lines)\n    tax = tax_for(subtotal)\n    return apply_discount(subtotal + tax, discount_pct)",
+      "new": "    subtotal = apply_discount(sum(l.amount for l in lines), discount_pct)\n    return round(subtotal + tax_for(subtotal), 2)"
+    }
+  ],
+  "phone_padded_core": [
+    {
+      "file": "core.py",
+      "old": "len(digits) == 10 else None",
+      "new": "len(digits) == 11 else None"
+    }
+  ],
+  "wrap_padded_inner": [
+    {
+      "file": "helpers.py",
+      "old": "            cur = word\n    return lines",
+      "new": "            cur = word\n    if cur:\n        lines.append(cur)\n    return lines"
+    }
+  ],
+  "parse_bool_padded": [
+    {
+      "file": "helpers.py",
+      "old": "return s in (",
+      "new": "return s.strip().lower() in ("
+    }
+  ],
+  "kelvin_two_edits": [
+    {
+      "file": "units.py",
+      "old": "ABS_ZERO = 273.0",
+      "new": "ABS_ZERO = 273.15"
+    },
+    {
+      "file": "units.py",
+      "old": "return k - 273.0",
+      "new": "return k - ABS_ZERO"
+    }
+  ],
+  "topo_cycle": [
+    {
+      "file": "graph.py",
+      "old": "    order, seen = [], set()\n\n    def visit(n):\n        if n in seen:\n            return\n        for d in graph.get(n, []):\n            visit(d)\n        seen.add(n)\n        order.append(n)",
+      "new": "    order, seen, visiting = [], set(), set()\n\n    def visit(n):\n        if n in seen:\n            return\n        if n in visiting:\n            raise ValueError(f\"cycle detected at {n}\")\n        visiting.add(n)\n        for d in graph.get(n, []):\n            visit(d)\n        visiting.discard(n)\n        seen.add(n)\n        order.append(n)"
+    }
+  ],
+  "transfer_atomic": [
+    {
+      "file": "transfer.py",
+      "old": "    src.withdraw(amount)\n    dst.deposit(amount)",
+      "new": "    src.withdraw(amount)\n    try:\n        dst.deposit(amount)\n    except Exception:\n        src.deposit(amount)\n        raise"
+    }
+  ],
+  "log_levels": [
+    {
+      "file": "logparser.py",
+      "old": "\"level\": level.lower()",
+      "new": "\"level\": level"
+    }
+  ],
+  "intervals_merge": [
+    {
+      "file": "intervals.py",
+      "old": "for start, end in intervals:",
+      "new": "for start, end in sorted(intervals):"
+    },
+    {
+      "file": "intervals.py",
+      "old": "start < out[-1][1]",
+      "new": "start <= out[-1][1]"
+    }
+  ],
+  "etl_boundary": [
+    {
+      "file": "transform.py",
+      "old": "r[\"age\"] > 18",
+      "new": "r[\"age\"] >= 18"
+    }
+  ]
 }
