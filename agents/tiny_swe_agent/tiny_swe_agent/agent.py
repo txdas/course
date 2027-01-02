@@ -19,6 +19,7 @@ from pathlib import Path
 from . import prompts
 from .gates import make_gates
 from .history import make_history
+from .aci.interface import rewrite_edit
 
 
 # ---------- 异常即控制流 ----------
@@ -63,6 +64,10 @@ class AgentConfig:
     gates: str = ""  # 逗号分隔：nonempty,ran_tests,harness_tests；空表示不启用
     gate_max_rejects: int = 3  # 驳回次数上限，超过后放行（防死锁）
     test_command: str = "python -m pytest -q"  # harness_tests 门控使用
+    # --- ACI（仿 SWE-agent 论文的 Agent-Computer Interface）---
+    instance_prompt: str = ""  # 非空时替换默认任务提示词（占位符 {task} {timeout} {sentinel}）
+    rewrite_edit: bool = False  # 把多行 `edit a:b ... end_of_edit` 改写成 heredoc 再执行
+    empty_output_note: bool = False  # 命令成功但无输出时，给模型一句明确的提示（论文的"信息丰富的反馈"）
 
 
 _BASH_BLOCK = re.compile(r"```bash\s*\n(.*?)\n\s*```", re.DOTALL)
@@ -96,7 +101,7 @@ class Agent:
         self.add_message("system", prompts.SYSTEM_PROMPT)
         self.add_message(
             "user",
-            prompts.INSTANCE_PROMPT.format(
+            (self.config.instance_prompt or prompts.INSTANCE_PROMPT).format(
                 task=task,
                 timeout=getattr(self.env, "timeout", 60),
                 sentinel=prompts.SUBMIT_SENTINEL,
@@ -143,6 +148,10 @@ class Agent:
         return blocks[0].strip()
 
     def execute_action(self, command: str):
+        if self.config.rewrite_edit:
+            command, err = rewrite_edit(command)
+            if err:
+                raise FormatError(err)
         if self.config.confirm:
             ans = input(f"\n执行该命令？[回车=是 / n=拒绝 / 其他文字=作为反馈给模型]\n$ {command}\n> ").strip()
             if ans.lower() == "n":
@@ -171,6 +180,8 @@ class Agent:
             raise Submitted("\n".join(lines[1:]))
 
         self.gates.on_command(self, command, result)  # 让门控收集证据（例如是否跑过测试）
+        if self.config.empty_output_note and not result["output"].strip() and result["returncode"] == 0:
+            output = "Your command ran successfully and did not produce any output."
 
         self.add_message(
             "user",

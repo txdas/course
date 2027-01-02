@@ -75,14 +75,14 @@ def load(out: Path) -> list[dict]:
     return [json.loads(l) for l in f.read_text(encoding="utf-8").splitlines() if l.strip()] if f.exists() else []
 
 
-def compare(results: dict[str, list[dict]], baseline: str) -> str:
+def compare(results: dict[str, list[dict]], baseline: str, title: str = "# harness 扫参对比") -> str:
     base_rows = results[baseline]
     base_pair = {(r["task"], r["rep"]): r["passed"] for r in base_rows}
     base_task = {}
     for r in base_rows:
         base_task.setdefault(r["task"], []).append(float(r["passed"]))
 
-    L = ["# harness 扫参对比", "", f"基线：`{baseline}`", "",
+    L = [title, "", f"基线：`{baseline}`", "",
          "| 配置 | 解决 | 解决率 | 平均步数 | 平均上下文(字符) | 平均 prompt token | 门控驳回/次 | Δ解决率 [95% CI, bootstrap] | McNemar p (b/c) |",
          "|---|---|---|---|---|---|---|---|---|"]
     for name, rows in results.items():

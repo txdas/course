@@ -22,6 +22,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from tiny_swe_agent.aci.install import install_tools
+from tiny_swe_agent.aci.interface import build_instance_prompt, command_counts
 from tiny_swe_agent.agent import Agent, AgentConfig
 from tiny_swe_agent.environment import LocalEnvironment
 from tiny_swe_agent.model import OpenAIChatModel
@@ -158,6 +160,20 @@ def preflight(args, model: OpenAIChatModel):
 
 
 # ---------- 单次运行 ----------
+def count_syntax_errors(workdir) -> int:
+    """运行结束时工作区里无法解析的 .py 文件数：衡量"语法错误是否残留"，用于 lint 消融。"""
+    import ast
+    n = 0
+    for f in Path(workdir).rglob("*.py"):
+        if "__pycache__" in f.parts:
+            continue
+        try:
+            ast.parse(f.read_text(encoding="utf-8", errors="replace"))
+        except SyntaxError:
+            n += 1
+    return n
+
+
 def run_one(task: str, rep: int, args, out: Path) -> dict:
     task_dir = BENCH / task
     tmp = Path(tempfile.mkdtemp(prefix=f"tsa-{task}-"))
@@ -171,10 +187,27 @@ def run_one(task: str, rep: int, args, out: Path) -> dict:
         extra_body=json.loads(args.extra_body) if args.extra_body else None,
     )
     env = LocalEnvironment(cwd=str(work), timeout=args.timeout, env=python_env())
+
+    # ---- 交互界面：bash（原版）| shell（SWE-agent 论文的 shell-only 基线）| aci（论文的 ACI）----
+    interface = getattr(args, "interface", "bash")
+    prompt, rewrite, empty_note = "", False, False
+    if interface in ("shell", "aci"):
+        use_search, use_edit = not args.aci_no_search, not args.aci_no_edit
+        ev = install_tools(tmp / "tools", tmp / "state", aci=(interface == "aci"), window=args.aci_window,
+                           search=use_search, edit=use_edit, lint=not args.aci_no_lint)
+        tools_path = ev.pop("PATH").split(os.pathsep)[0]
+        ev = {k: v for k, v in ev.items() if not k.startswith("_")}
+        env.env.update(ev)
+        env.env["PATH"] = tools_path + os.pathsep + env.env["PATH"]  # 保留 python_env 已前置的解释器路径
+        env.env["TSA_PYTHON"] = sys.executable
+        prompt = build_instance_prompt(interface, window=args.aci_window, search=use_search, edit=use_edit)
+        rewrite, empty_note = (interface == "aci" and use_edit), (interface == "aci")
+
     traj = out / task / f"rep{rep}.traj.json"
     cfg = AgentConfig(step_limit=args.step_limit, max_output_chars=args.max_output_chars, verbose=args.verbose,
                       history=args.history, history_keep_last=args.keep_last, history_chunk=args.history_chunk,
-                      gates=args.gates, gate_max_rejects=args.gate_max_rejects, test_command=args.test_command)
+                      gates=args.gates, gate_max_rejects=args.gate_max_rejects, test_command=args.test_command,
+                      instance_prompt=prompt, rewrite_edit=rewrite, empty_output_note=empty_note)
     agent = Agent(model, env, cfg, str(traj))
     rec = {"task": task, "rep": rep}
     t0 = time.time()
@@ -198,6 +231,10 @@ def run_one(task: str, rep: int, args, out: Path) -> dict:
         mean_ctx_chars=round(sum(agent.ctx_chars) / max(1, len(agent.ctx_chars))),
         max_ctx_chars=max(agent.ctx_chars, default=0),
         summary_calls=getattr(agent.history, "summary_calls", 0),
+        interface=interface,
+        cmd_counts=command_counts(msgs),
+        lint_rejects=sum("introduced new syntax error" in u for u in users),
+        syntax_errors_left=count_syntax_errors(work),
     )
     (out / task).mkdir(parents=True, exist_ok=True)
     (out / task / f"rep{rep}.patch").write_text(patch, encoding="utf-8")
@@ -254,6 +291,13 @@ def main(argv=None):
     p.add_argument("--gates", default="", help="提交门控，逗号分隔：nonempty,ran_tests,harness_tests")
     p.add_argument("--gate-max-rejects", type=int, default=3)
     p.add_argument("--test-command", default="python -m pytest -q", help="harness_tests 门控使用的测试命令")
+    # 交互界面（SWE-agent 论文的 ACI）
+    p.add_argument("--interface", choices=["bash", "shell", "aci"], default="bash",
+                   help="bash=原版；shell=论文的 shell-only 基线（bash+submit）；aci=带查看器/编辑/搜索的 ACI")
+    p.add_argument("--aci-window", type=int, default=100, help="查看器窗口行数；0 表示显示整个文件")
+    p.add_argument("--aci-no-search", action="store_true", help="消融：去掉 find_file/search_dir/search_file")
+    p.add_argument("--aci-no-edit", action="store_true", help="消融：去掉 edit 命令")
+    p.add_argument("--aci-no-lint", action="store_true", help="消融：edit 不做语法检查")
     p.add_argument("--selfcheck", action="store_true")
     p.add_argument("--skip-preflight", action="store_true")
     args = p.parse_args(argv)
